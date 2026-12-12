@@ -1,0 +1,31 @@
+{
+  "name": "zelda-opencode-extension",
+  "version": "1.0.0",
+  "description": "Pixel-art blue merle Australian Shepherd pet (Zelda, with heterochromia) for the OpenCode V2 TUI sidebar.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/martinkarg/zelda-opencode-extension.git"
+  },
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./server": "./src/server.ts",
+    "./tui": "./src/tui.tsx"
+  },
+  "files": [
+    "server.ts",
+    "tui.ts",
+    "src"
+  ],
+  "engines": {
+    "opencode": ">=2.0.24"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.0.24"
+  },
+  "peerDependencies": {
+    "solid-js": ">=1.9.0",
+    "@opentui/core": ">=0.6.6",
+    "@opentui/solid": ">=0.6.6"
+  }
+}
