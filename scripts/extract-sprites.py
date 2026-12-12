@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Slice and chroma-key assets/zelda-sprite.webp into src/sprites-data.ts."""
+"""Slice and chroma-key assets/zelda-sprite.webp into 2x2 Unicode quadrant blocks."""
 
 import json
 from pathlib import Path
@@ -19,11 +19,24 @@ COL_BANDS = [
     [(2, 173), (177, 347), (350, 520), (523, 694), (697, 867), (871, 1041), (1045, 1215), (1218, 1380)],
 ]
 
-CANVAS_W = 22
-CANVAS_H = 14  # 7 terminal rows via Unicode half-blocks
-SCALE = 21.0 / 164.0
-ICY_BLUE_EYE = "#68e8ff"
-WARM_BROWN_EYE = "#d88430"
+# 22 terminal columns x 7 terminal rows using 2x2 Unicode quadrant blocks -> 44x14 sub-pixels!
+CELL_COLS = 22
+CELL_ROWS = 7
+SUB_W = CELL_COLS * 2
+SUB_H = CELL_ROWS * 2
+SCALE_Y = 21.0 / 164.0
+SCALE_X = SCALE_Y * 2.0
+
+ICY_BLUE_EYE = (104, 232, 255)
+WARM_BROWN_EYE = (216, 132, 48)
+
+# 4-bit quadrant mask: bit0=TL, bit1=TR, bit2=BL, bit3=BR
+QUAD_CHARS = [
+    " ", "▘", "▝", "▀",
+    "▖", "▌", "▞", "▛",
+    "▗", "▚", "▐", "▜",
+    "▄", "▙", "▟", "█",
+]
 
 
 def is_green_bg(r: int, g: int, b: int) -> bool:
@@ -52,6 +65,32 @@ def clean_cell(im: Image.Image, x0: int, y0: int, x1: int, y1: int) -> Image.Ima
     if bb:
         crop = crop.crop(bb)
     return crop
+
+
+def sharpen_color(r: int, g: int, b: int):
+    # Mild contrast & saturation pop so merle spots, white ruff & copper stay crisp
+    r = 120 + (r - 120) * 1.22
+    g = 120 + (g - 120) * 1.22
+    b = 120 + (b - 120) * 1.22
+    lum = (r + g + b) / 3.0
+    r = lum + (r - lum) * 1.25
+    g = lum + (g - lum) * 1.25
+    b = lum + (b - lum) * 1.25
+    return (
+        max(0, min(255, int(round(r)))),
+        max(0, min(255, int(round(g)))),
+        max(0, min(255, int(round(b)))),
+    )
+
+
+def quantize_hex(rgb):
+    if rgb is None:
+        return None
+    r, g, b = rgb
+    r = (min(255, max(0, r)) >> 3) << 3
+    g = (min(255, max(0, g)) >> 3) << 3
+    b = (min(255, max(0, b)) >> 3) << 3
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def find_eye_point(crop: Image.Image, enabled: bool = True):
@@ -85,30 +124,22 @@ def find_eye_point(crop: Image.Image, enabled: bool = True):
     return best
 
 
-def quantize_rgb(r: int, g: int, b: int):
-    return (
-        (min(255, max(0, r)) >> 3) << 3,
-        (min(255, max(0, g)) >> 3) << 3,
-        (min(255, max(0, b)) >> 3) << 3,
-    )
-
-
-def downsample_to_canvas(crop: Image.Image, flip: bool = False, eye_color=None, detect_eye: bool = True):
-    eye_pt = find_eye_point(crop, enabled=detect_eye) if eye_color else None
+def sample_subgrid(crop: Image.Image, flip: bool = False, eye_rgb=None, detect_eye: bool = True):
+    eye_pt = find_eye_point(crop, enabled=detect_eye) if eye_rgb else None
     if flip:
         if eye_pt:
             eye_pt = (crop.size[0] - 1 - eye_pt[0], eye_pt[1])
         crop = crop.transpose(Image.FLIP_LEFT_RIGHT)
 
     sw, sh = crop.size
-    tw = max(1, min(CANVAS_W, round(sw * SCALE)))
-    th = max(1, min(CANVAS_H, round(sh * SCALE)))
+    tw = max(1, min(SUB_W, round(sw * SCALE_X)))
+    th = max(1, min(SUB_H, round(sh * SCALE_Y)))
 
     spx = crop.load()
-    grid = [[None for _ in range(CANVAS_W)] for _ in range(CANVAS_H)]
+    grid = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
 
-    ox = (CANVAS_W - tw) // 2
-    oy = CANVAS_H - th
+    ox = ((SUB_W - tw) // 2) & ~1  # keep even column alignment
+    oy = SUB_H - th
 
     eye_cell = None
     if eye_pt:
@@ -136,47 +167,84 @@ def downsample_to_canvas(crop: Image.Image, flip: bool = False, eye_color=None, 
                 r = min(255, sum(c[0] for c in red_bark) // len(red_bark) + 20)
                 g = sum(c[1] for c in red_bark) // len(red_bark)
                 b = sum(c[2] for c in red_bark) // len(red_bark)
-                r, g, b = quantize_rgb(r, g, b)
-                grid[oy + ty][ox + tx] = f"#{r:02x}{g:02x}{b:02x}"
+                grid[oy + ty][ox + tx] = (r, g, b)
                 continue
 
-            if len(opaque) / max(1, total) < 0.34:
+            if len(opaque) / max(1, total) < 0.36:
                 continue
 
-            if eye_cell == (tx, ty) and eye_color:
-                grid[oy + ty][ox + tx] = eye_color
+            if eye_cell == (tx, ty) and eye_rgb:
+                grid[oy + ty][ox + tx] = eye_rgb
                 continue
 
-            r = sum(c[0] for c in opaque) // len(opaque)
-            g = sum(c[1] for c in opaque) // len(opaque)
-            b = sum(c[2] for c in opaque) // len(opaque)
-
-            if (r + g + b) / 3 < 75:
-                r = int(r * 0.85)
-                g = int(g * 0.88)
-                b = int(b * 0.94)
-            r, g, b = quantize_rgb(r, g, b)
-            grid[oy + ty][ox + tx] = f"#{r:02x}{g:02x}{b:02x}"
+            # Median-trimmed mean preserves crisp outlines and merle spots without muddying
+            opaque.sort(key=lambda c: c[0] + c[1] + c[2])
+            lo = len(opaque) // 4
+            hi = max(lo + 1, (3 * len(opaque)) // 4)
+            mid = opaque[lo:hi]
+            r = sum(c[0] for c in mid) // len(mid)
+            g = sum(c[1] for c in mid) // len(mid)
+            b = sum(c[2] for c in mid) // len(mid)
+            grid[oy + ty][ox + tx] = sharpen_color(r, g, b)
     return grid
+
+
+def solve_quadrant_cell(tl, tr, bl, br):
+    """Find the optimal 2x2 Unicode quadrant glyph + (fg, bg) for four sub-pixels."""
+    pts = [tl, tr, bl, br]
+    opaque_idx = [i for i, p in enumerate(pts) if p is not None]
+    if not opaque_idx:
+        return " ", None, None
+
+    def avg_col(idxs):
+        return (
+            sum(pts[i][0] for i in idxs) // len(idxs),
+            sum(pts[i][1] for i in idxs) // len(idxs),
+            sum(pts[i][2] for i in idxs) // len(idxs),
+        )
+
+    if len(opaque_idx) < 4:
+        mask = sum(1 << i for i in opaque_idx)
+        return QUAD_CHARS[mask], quantize_hex(avg_col(opaque_idx)), None
+
+    def err(idxs, c):
+        return sum((pts[i][0] - c[0]) ** 2 + (pts[i][1] - c[1]) ** 2 + (pts[i][2] - c[2]) ** 2 for i in idxs)
+
+    all_c = avg_col([0, 1, 2, 3])
+    if err([0, 1, 2, 3], all_c) <= 600:
+        return "█", quantize_hex(all_c), None
+
+    best_err = 10**18
+    best = (15, all_c, None)
+    for mask in range(1, 8):
+        fg_i = [i for i in range(4) if (mask >> i) & 1]
+        bg_i = [i for i in range(4) if not ((mask >> i) & 1)]
+        fc = avg_col(fg_i)
+        bc = avg_col(bg_i)
+        e = err(fg_i, fc) + err(bg_i, bc)
+        if e < best_err:
+            best_err = e
+            best = (mask, fc, bc)
+
+    mask, fc, bc = best
+    fg_hex = quantize_hex(fc)
+    bg_hex = quantize_hex(bc)
+    if fg_hex == bg_hex:
+        return "█", fg_hex, None
+    return QUAD_CHARS[mask], fg_hex, bg_hex
 
 
 def grid_to_rle_rows(grid):
     rows = []
-    for y in range(0, CANVAS_H, 2):
+    for cy in range(CELL_ROWS):
         segs = []
-        for x in range(CANVAS_W):
-            top = grid[y][x]
-            bot = grid[y + 1][x]
-            if not top and not bot:
-                ch, fg, bg = " ", None, None
-            elif top and not bot:
-                ch, fg, bg = "▀", top, None
-            elif not top and bot:
-                ch, fg, bg = "▄", bot, None
-            elif top == bot:
-                ch, fg, bg = "█", top, None
-            else:
-                ch, fg, bg = "▀", top, bot
+        for cx in range(CELL_COLS):
+            ch, fg, bg = solve_quadrant_cell(
+                grid[cy * 2][cx * 2],
+                grid[cy * 2][cx * 2 + 1],
+                grid[cy * 2 + 1][cx * 2],
+                grid[cy * 2 + 1][cx * 2 + 1],
+            )
             if segs and segs[-1][1] == fg and segs[-1][2] == bg:
                 segs[-1][0] += ch
             else:
@@ -190,23 +258,24 @@ def grid_to_rle_rows(grid):
 def main() -> None:
     im = Image.open(SRC).convert("RGB")
 
-    def extract(row_idx, col_indices, flip=False, eye_color=ICY_BLUE_EYE, detect_eye=True):
+    def extract(row_idx, col_indices, flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True):
         y0, y1 = ROW_BANDS[row_idx]
         frames = []
         for ci in col_indices:
             x0, x1 = COL_BANDS[row_idx][ci]
             crop = clean_cell(im, x0, y0, x1, y1)
-            grid = downsample_to_canvas(crop, flip=flip, eye_color=eye_color, detect_eye=detect_eye)
+            grid = sample_subgrid(crop, flip=flip, eye_rgb=eye_rgb, detect_eye=detect_eye)
             frames.append(grid_to_rle_rows(grid))
         return frames
 
     animations = {
-        "walkRight": extract(0, list(range(8)), flip=False, eye_color=ICY_BLUE_EYE, detect_eye=True),
-        "walkLeft": extract(0, list(range(8)), flip=True, eye_color=WARM_BROWN_EYE, detect_eye=True),
-        "sit": extract(1, [0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0], flip=False, eye_color=ICY_BLUE_EYE, detect_eye=True),
+        "walkRight": extract(0, list(range(8)), flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
+        "walkLeft": extract(0, list(range(8)), flip=True, eye_rgb=WARM_BROWN_EYE, detect_eye=True),
+        "sit": extract(1, [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0], flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
         "drink": extract(2, list(range(10)), flip=False, detect_eye=False),
         "alert": extract(3, [0, 1, 1, 2, 3, 3, 2, 1], flip=False, detect_eye=False),
-        "sleep": extract(3, [5, 6, 7, 8, 9, 8, 7, 6], flip=False, detect_eye=False),
+        # Calm sleeping poses only (cols 6-8 keep head resting gently on paws)
+        "sleep": extract(3, [6, 7, 8, 8, 7, 6], flip=False, detect_eye=False),
         "belly": extract(4, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5], flip=False, detect_eye=False),
         "eat": extract(5, list(range(7)), flip=False, detect_eye=False),
     }
@@ -228,10 +297,10 @@ def main() -> None:
     }
 
     ts = f"""// Auto-generated from assets/zelda-sprite.webp — Blue Merle Australian Shepherd animations
-// Canvas: {CANVAS_W}x{CANVAS_H} pixels ({CANVAS_W} cols x {CANVAS_H // 2} terminal rows via Unicode half-blocks)
+// Canvas: {CELL_COLS} cols x {CELL_ROWS} terminal rows ({SUB_W}x{SUB_H} sub-pixels via 2x2 Unicode quadrant blocks)
 
-export const CANVAS_WIDTH = {CANVAS_W};
-export const CANVAS_ROWS = {CANVAS_H // 2};
+export const CANVAS_WIDTH = {CELL_COLS};
+export const CANVAS_ROWS = {CELL_ROWS};
 
 export type ZeldaAction =
   | "walkRight"

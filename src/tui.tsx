@@ -38,10 +38,10 @@ function hexToRgba(hex: string): RGBA {
 const FRAME_MS: Record<ZeldaAction, number> = {
   walkRight: 130,
   walkLeft: 130,
-  sit: 260,
+  sit: 280,
   drink: 170,
   alert: 170,
-  sleep: 420,
+  sleep: 950,
   belly: 150,
   eat: 170,
 };
