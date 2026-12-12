@@ -105,8 +105,8 @@ def find_eye_point(crop: Image.Image, enabled: bool = True):
     px = crop.load()
     best = None
     best_score = 0.0
-    for y in range(int(h * 0.08), int(h * 0.28)):
-        for x in range(int(w * 0.65), int(w * 0.90)):
+    for y in range(int(h * 0.12), int(h * 0.28)):
+        for x in range(int(w * 0.65), int(w * 0.88)):
             r, g, b, a = px[x, y]
             if a == 0 or (r + g + b) / 3 < 175:
                 continue
@@ -130,7 +130,7 @@ def find_eye_point(crop: Image.Image, enabled: bool = True):
 
 
 def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
-    """Locate Zelda's white neck ruff on the 44x14 sub-pixel grid and return bandana cells."""
+    """Wrap a sleek bandana around Zelda's neck with a front chest V-triangle on upright poses."""
     xs = [x for y in range(SUB_H) for x in range(SUB_W) if grid[y][x] is not None]
     ys = [y for y in range(SUB_H) for x in range(SUB_W) if grid[y][x] is not None]
     if not xs:
@@ -140,18 +140,18 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
     gw = max_x - min_x + 1
     gh = max_y - min_y + 1
 
-    zones = {
-        "walk": (0.58, 0.84, 0.22, 0.52),
-        "sit": (0.50, 0.82, 0.22, 0.46),
-        "drink": (0.52, 0.80, 0.26, 0.58),
-        "alert": (0.54, 0.84, 0.22, 0.50),
-        "sleep": (0.56, 0.80, 0.22, 0.72),
-        "belly": (0.56, 0.80, 0.40, 0.82),
-        "eat": (0.62, 0.84, 0.22, 0.58),
+    specs = {
+        "walk": (0.60, 0.86, 0.28, 0.52, "upright"),
+        "sit": (0.48, 0.86, 0.36, 0.60, "upright"),
+        "alert": (0.54, 0.86, 0.34, 0.58, "upright"),
+        "drink": (0.54, 0.84, 0.42, 0.66, "down"),
+        "eat": (0.64, 0.86, 0.30, 0.60, "down"),
+        "sleep": (0.58, 0.82, 0.30, 0.72, "down"),
+        "belly": (0.58, 0.82, 0.46, 0.82, "belly"),
     }
-    if pose not in zones:
+    if pose not in specs:
         return []
-    rx0, rx1, ry0, ry1 = zones[pose]
+    rx0, rx1, ry0, ry1, style = specs[pose]
     if flip:
         rx0, rx1 = 1.0 - rx1, 1.0 - rx0
 
@@ -160,35 +160,64 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
     y0 = min_y + int(gh * ry0)
     y1 = min_y + int(gh * ry1)
 
-    whites = []
+    by_row = {}
     for y in range(max(0, y0), min(SUB_H, y1 + 1)):
+        row_xs = []
         for x in range(max(0, x0), min(SUB_W, x1 + 1)):
             c = grid[y][x]
             if not isinstance(c, tuple):
                 continue
             r, g, b = c
-            if (r + g + b) / 3 >= 175 and (max(r, g, b) - min(r, g, b)) < 55:
-                whites.append((x, y))
-    if not whites:
+            if (r + g + b) / 3 >= 165 and (max(r, g, b) - min(r, g, b)) < 60:
+                row_xs.append(x)
+        if row_xs:
+            by_row[y] = row_xs
+    if not by_row:
         return []
 
-    cx = round(sum(p[0] for p in whites) / len(whites))
-    cy = round(sum(p[1] for p in whites) / len(whites))
+    sorted_ys = sorted(by_row.keys())
+    neck_y = sorted_ys[0]
+    for y in sorted_ys:
+        if len(by_row[y]) >= 3:
+            neck_y = y
+            break
+
+    row_opaque = [x for x in range(max(0, x0 - 2), min(SUB_W, x1 + 4)) if grid[neck_y][x] is not None]
+    if not row_opaque:
+        return []
 
     dir_sign = -1 if flip else 1
-    offsets = [
-        (-1 * dir_sign, -1, BANDANA_SHADE),
-        (0, -1, BANDANA_MAIN),
-        (0, 0, BANDANA_MAIN),
-        (1 * dir_sign, 0, BANDANA_MAIN),
-        (2 * dir_sign, 0, BANDANA_SHADE),
-        (1 * dir_sign, 1, BANDANA_SHADE),
-    ]
+    if not flip:
+        front_x = max(row_opaque)
+        back_x = max(min(by_row[neck_y]), front_x - 5)
+    else:
+        front_x = min(row_opaque)
+        back_x = min(max(by_row[neck_y]), front_x + 5)
+
     out = []
-    for dx, dy, token in offsets:
-        nx, ny = cx + dx, cy + dy
-        if 0 <= nx < SUB_W and 0 <= ny < SUB_H and grid[ny][nx] is not None:
-            out.append((nx, ny, token))
+    if style == "upright":
+        lo, hi = min(back_x, front_x), max(back_x, front_x)
+        for x in range(lo, hi + 1):
+            if grid[neck_y][x] is not None:
+                is_back = x == lo if not flip else x == hi
+                out.append((x, neck_y, BANDANA_SHADE if is_back else BANDANA_MAIN))
+        if neck_y + 1 < SUB_H:
+            for k in (0, 1, 2):
+                tx = front_x - k * dir_sign
+                if 0 <= tx < SUB_W and grid[neck_y + 1][tx] is not None:
+                    out.append((tx, neck_y + 1, BANDANA_MAIN if k < 2 else BANDANA_SHADE))
+        if neck_y + 2 < SUB_H:
+            tx = front_x - 1 * dir_sign
+            if 0 <= tx < SUB_W and grid[neck_y + 2][tx] is not None:
+                out.append((tx, neck_y + 2, BANDANA_SHADE))
+    else:
+        for idx_y, y in enumerate(sorted_ys[:3]):
+            rxs = by_row[y]
+            cx = rxs[-1] if not flip else rxs[0]
+            for k in (0, 1):
+                tx = cx - k * dir_sign
+                if 0 <= tx < SUB_W and grid[y][tx] is not None:
+                    out.append((tx, y, BANDANA_MAIN if (idx_y == 1 and k == 0) else BANDANA_SHADE))
     return out
 
 
