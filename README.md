@@ -24,7 +24,8 @@ Turn the string entry in `~/.config/opencode/opencode.json` into an object to cu
     {
       "package": "github:martinkarg/zelda-opencode-extension",
       "options": {
-        "sleepAfterSeconds": 180
+        "sleepAfterSeconds": 180,
+        "bandana": "auto"
       }
     }
   ]
@@ -52,6 +53,7 @@ Run `/zelda` in the prompt (or use the command palette):
 | `/zelda water` or `/zelda drink` | Drinks from her blue water bowl |
 | `/zelda play` or `/zelda bark` | Jumps and does a play bow |
 | `/zelda nap` / `/zelda wake` | Toggles nap mode |
+| `/zelda bandana [color]` | Cycles or sets Zelda's bandana (`auto`, `off`, `red`, `emerald`, `gold`, `blue`, `purple`, `pink`, `orange`, `teal`) |
 
 ## Regenerating sprites
 

@@ -4,7 +4,7 @@ import type { JSX } from "solid-js";
 import { Plugin } from "@opencode/plugin/tui";
 import type { Context } from "@opencode/plugin/tui/context";
 import { RGBA, TextAttributes } from "@opentui/core";
-import { ANIMATIONS, CANVAS_ROWS, CANVAS_WIDTH, PALETTE } from "./sprites-data";
+import { ANIMATIONS, BANDANA_MAIN_IDX, BANDANA_SHADE_IDX, CANVAS_ROWS, CANVAS_WIDTH, PALETTE } from "./sprites-data";
 import type { EncodedFrame, ZeldaAction } from "./sprites-data";
 
 const SIDEBAR_WIDTH = 37;
@@ -33,6 +33,44 @@ function hexToRgba(hex: string): RGBA {
     colorCache.set(hex, cached);
   }
   return cached;
+}
+
+export type BandanaColorName =
+  | "red"
+  | "emerald"
+  | "gold"
+  | "blue"
+  | "purple"
+  | "pink"
+  | "orange"
+  | "teal";
+
+export type BandanaMode = "auto" | "off" | BandanaColorName;
+
+interface BandanaPalette {
+  name: BandanaColorName;
+  main: RGBA;
+  shade: RGBA;
+}
+
+const BANDANA_COLORS: readonly BandanaPalette[] = [
+  { name: "red", main: hexToRgba("#e63946"), shade: hexToRgba("#a41d2a") },
+  { name: "emerald", main: hexToRgba("#22b573"), shade: hexToRgba("#14754a") },
+  { name: "gold", main: hexToRgba("#f5c542"), shade: hexToRgba("#b88912") },
+  { name: "blue", main: hexToRgba("#3b82f6"), shade: hexToRgba("#1e4fb8") },
+  { name: "purple", main: hexToRgba("#a855f7"), shade: hexToRgba("#6b21a8") },
+  { name: "pink", main: hexToRgba("#f472b6"), shade: hexToRgba("#be347c") },
+  { name: "orange", main: hexToRgba("#f97316"), shade: hexToRgba("#b84508") },
+  { name: "teal", main: hexToRgba("#14b8a6"), shade: hexToRgba("#0d7a6e") },
+];
+
+const BANDANA_OFF = {
+  main: hexToRgba("#edf2f8"),
+  shade: hexToRgba("#c8d2e0"),
+};
+
+function isBandanaColorName(value: string): value is BandanaColorName {
+  return BANDANA_COLORS.some((c) => c.name === value);
 }
 
 const FRAME_MS: Record<ZeldaAction, number> = {
@@ -93,6 +131,9 @@ interface ZeldaController {
   napping: () => boolean;
   pets: () => number;
   treats: () => number;
+  bandana: () => { main: RGBA; shade: RGBA; label: string };
+  setBandanaMode: (mode: BandanaMode) => void;
+  cycleBandana: () => string;
   bellyRub: () => void;
   eat: () => void;
   drink: () => void;
@@ -291,6 +332,13 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     controller.bellyRub();
   };
 
+  const resolveColor = (idx: number): RGBA | undefined => {
+    if (idx < 0) return undefined;
+    if (idx === BANDANA_MAIN_IDX) return controller.bandana().main;
+    if (idx === BANDANA_SHADE_IDX) return controller.bandana().shade;
+    return PALETTE_RGBA[idx];
+  };
+
   // Fixed row indices so the sidebar height stays rock-steady at CANVAS_ROWS
   const rowIndices = Array.from({ length: CANVAS_ROWS }, (_, i) => i);
 
@@ -323,11 +371,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
                 <text wrapMode="none">{leftPad()}</text>
                 <For each={currentFrame()[rowIdx]}>
                   {(seg) => (
-                    <text
-                      fg={seg[1] >= 0 ? PALETTE_RGBA[seg[1]] : undefined}
-                      bg={seg[2] >= 0 ? PALETTE_RGBA[seg[2]] : undefined}
-                      wrapMode="none"
-                    >
+                    <text fg={resolveColor(seg[1])} bg={resolveColor(seg[2])} wrapMode="none">
                       {seg[0]}
                     </text>
                   )}
@@ -348,13 +392,40 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
 export default Plugin.define({
   id: "opencode-zelda-pet",
   setup(context) {
+    const initialBandana: BandanaMode =
+      typeof context.options.bandana === "string" &&
+      (context.options.bandana === "auto" ||
+        context.options.bandana === "off" ||
+        isBandanaColorName(context.options.bandana))
+        ? context.options.bandana
+        : "auto";
+
     const [stats, updateStats] = context.storage.store("zelda-stats", {
-      initial: { pets: 0, treats: 0, napping: false },
+      initial: { pets: 0, treats: 0, napping: false, bandana: initialBandana as BandanaMode },
     });
 
+    const [autoBandanaIdx, setAutoBandanaIdx] = createSignal(0);
     const [actionOverride, setActionOverride] = createSignal<ZeldaAction | undefined>(undefined);
     const [captionOverride, setCaptionOverride] = createSignal<string | undefined>(undefined);
     let overrideTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // Gently cycle bandana colors every 16s when in "auto" mode
+    const bandanaTimer = setInterval(() => {
+      if ((stats.bandana ?? "auto") === "auto") {
+        setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
+      }
+    }, 16_000);
+
+    const bandana = createMemo(() => {
+      const mode: BandanaMode = stats.bandana ?? "auto";
+      if (mode === "off") return { ...BANDANA_OFF, label: "off" };
+      if (mode === "auto") {
+        const c = BANDANA_COLORS[autoBandanaIdx() % BANDANA_COLORS.length]!;
+        return { main: c.main, shade: c.shade, label: c.name };
+      }
+      const found = BANDANA_COLORS.find((c) => c.name === mode) ?? BANDANA_COLORS[0]!;
+      return { main: found.main, shade: found.shade, label: found.name };
+    });
 
     const triggerAction = (act: ZeldaAction, caption: string, durationMs = 4500) => {
       if (overrideTimer) clearTimeout(overrideTimer);
@@ -372,8 +443,27 @@ export default Plugin.define({
       napping: () => stats.napping,
       pets: () => stats.pets,
       treats: () => stats.treats,
+      bandana,
+      setBandanaMode(mode: BandanaMode) {
+        void updateStats((draft) => {
+          draft.bandana = mode;
+        });
+      },
+      cycleBandana() {
+        const current = bandana().label;
+        const idx = BANDANA_COLORS.findIndex((c) => c.name === current);
+        const next = BANDANA_COLORS[(idx + 1) % BANDANA_COLORS.length]!;
+        setAutoBandanaIdx((idx + 1) % BANDANA_COLORS.length);
+        void updateStats((draft) => {
+          draft.bandana = next.name;
+        });
+        return next.name;
+      },
       bellyRub() {
         const nextPets = stats.pets + 1;
+        if ((stats.bandana ?? "auto") === "auto") {
+          setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
+        }
         void updateStats((draft) => {
           draft.pets = nextPets;
           draft.napping = false;
@@ -382,6 +472,9 @@ export default Plugin.define({
       },
       eat() {
         const nextTreats = stats.treats + 1;
+        if ((stats.bandana ?? "auto") === "auto") {
+          setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
+        }
         void updateStats((draft) => {
           draft.treats = nextTreats;
           draft.napping = false;
@@ -420,6 +513,9 @@ export default Plugin.define({
       },
       celebrate(caption = "Done! Belly rubs earned ♥") {
         if (!stats.napping) {
+          if ((stats.bandana ?? "auto") === "auto") {
+            setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
+          }
           triggerAction("belly", caption, 4200);
         }
       },
@@ -430,13 +526,56 @@ export default Plugin.define({
       commands: [
         {
           id: "zelda.interact",
-          title: "Interact with Zelda (/zelda [pet|belly|treat|water|play|nap|wake])",
+          title: "Interact with Zelda (/zelda [pet|treat|water|play|nap|wake|bandana <color>])",
           group: "Zelda",
           palette: true,
           slash: { name: "zelda", arguments: true },
           run: (input) => {
-            const arg = (input ?? "").trim().toLowerCase();
-            if (arg === "treat" || arg === "eat" || arg === "food" || arg === "snack") {
+            const parts = (input ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+            const arg = parts[0] ?? "";
+            if (arg === "bandana" || arg === "collar") {
+              const colorArg = parts[1];
+              if (!colorArg) {
+                const next = controller.cycleBandana();
+                context.ui.toast.show({
+                  title: "Zelda",
+                  message: `Switched bandana to ${next}!`,
+                  variant: "info",
+                  duration: 2200,
+                });
+              } else if (colorArg === "auto" || colorArg === "rainbow") {
+                controller.setBandanaMode("auto");
+                context.ui.toast.show({
+                  title: "Zelda",
+                  message: "Bandana set to auto-cycling colors!",
+                  variant: "success",
+                  duration: 2200,
+                });
+              } else if (colorArg === "off" || colorArg === "none") {
+                controller.setBandanaMode("off");
+                context.ui.toast.show({
+                  title: "Zelda",
+                  message: "Took off Zelda's bandana",
+                  variant: "info",
+                  duration: 2200,
+                });
+              } else if (isBandanaColorName(colorArg)) {
+                controller.setBandanaMode(colorArg);
+                context.ui.toast.show({
+                  title: "Zelda",
+                  message: `Put on Zelda's ${colorArg} bandana!`,
+                  variant: "success",
+                  duration: 2200,
+                });
+              } else {
+                context.ui.toast.show({
+                  title: "Zelda bandana colors",
+                  message: "auto, off, red, emerald, gold, blue, purple, pink, orange, teal",
+                  variant: "info",
+                  duration: 3500,
+                });
+              }
+            } else if (arg === "treat" || arg === "eat" || arg === "food" || arg === "snack") {
               controller.eat();
               context.ui.toast.show({
                 title: "Zelda ♥",
@@ -479,6 +618,21 @@ export default Plugin.define({
                 duration: 2200,
               });
             }
+          },
+        },
+        {
+          id: "zelda.bandana",
+          title: "Change Zelda's bandana color",
+          group: "Zelda",
+          palette: true,
+          run: () => {
+            const next = controller.cycleBandana();
+            context.ui.toast.show({
+              title: "Zelda",
+              message: `Switched bandana to ${next}!`,
+              variant: "info",
+              duration: 2200,
+            });
           },
         },
         {
@@ -534,6 +688,7 @@ export default Plugin.define({
 
     return () => {
       if (overrideTimer) clearTimeout(overrideTimer);
+      clearInterval(bandanaTimer);
       stopSlot();
     };
   },
