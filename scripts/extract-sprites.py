@@ -19,9 +19,9 @@ COL_BANDS = [
     [(2, 173), (177, 347), (350, 520), (523, 694), (697, 867), (871, 1041), (1045, 1215), (1218, 1380)],
 ]
 
-CANVAS_W = 36
-CANVAS_H = 24  # 12 terminal rows via Unicode half-blocks
-SCALE = 34.0 / 164.0
+CANVAS_W = 22
+CANVAS_H = 14  # 7 terminal rows via Unicode half-blocks
+SCALE = 21.0 / 164.0
 ICY_BLUE_EYE = "#68e8ff"
 WARM_BROWN_EYE = "#d88430"
 

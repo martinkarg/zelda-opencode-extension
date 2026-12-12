@@ -4,10 +4,12 @@ import type { JSX } from "solid-js";
 import { Plugin } from "@opencode/plugin/tui";
 import type { Context } from "@opencode/plugin/tui/context";
 import { RGBA, TextAttributes } from "@opentui/core";
-import { ANIMATIONS, CANVAS_ROWS, PALETTE } from "./sprites-data";
+import { ANIMATIONS, CANVAS_ROWS, CANVAS_WIDTH, PALETTE } from "./sprites-data";
 import type { EncodedFrame, ZeldaAction } from "./sprites-data";
 
 const SIDEBAR_WIDTH = 37;
+const MAX_WALK_X = Math.max(0, SIDEBAR_WIDTH - CANVAS_WIDTH);
+const CENTER_X = Math.floor(MAX_WALK_X / 2);
 
 const PALETTE_RGBA: readonly RGBA[] = PALETTE.map((hex) => {
   const clean = hex.startsWith("#") ? hex.slice(1) : hex;
@@ -122,6 +124,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   const [hovered, setHovered] = createSignal(false);
   const [frameIndex, setFrameIndex] = createSignal(0);
   const [walkDir, setWalkDir] = createSignal<"walkRight" | "walkLeft">("walkRight");
+  const [walkX, setWalkX] = createSignal(CENTER_X);
   const [idleIdx, setIdleIdx] = createSignal(0);
   const [workLineIdx, setWorkLineIdx] = createSignal(0);
   const [lastActiveAt, setLastActiveAt] = createSignal(Date.now());
@@ -171,11 +174,6 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     }
   });
 
-  // Flip walking direction every 4s so Zelda patrols left & right (showing both heterochromia eyes!)
-  const patrolTimer = setInterval(() => {
-    setWalkDir((d) => (d === "walkRight" ? "walkLeft" : "walkRight"));
-  }, 4200);
-
   // Autonomous idle behavior cycle (sit -> ear scratch -> drink water -> short trot -> sit)
   const roamTimer = setInterval(() => {
     setIdleIdx((i) => (i + 1) % IDLE_ROAM.length);
@@ -187,7 +185,6 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     offPermAsked();
     offIdle();
     offStep();
-    clearInterval(patrolTimer);
     clearInterval(roamTimer);
     clearInterval(sleepCheck);
   });
@@ -206,10 +203,36 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     const current = action();
     setFrameIndex(0);
     const frames = ANIMATIONS[current];
+    let steps = 0;
     const timer = setInterval(() => {
       setFrameIndex((f) => (f + 1) % frames.length);
+      if (current === "walkRight" || current === "walkLeft") {
+        steps++;
+        if (steps % 2 === 0 && MAX_WALK_X > 0) {
+          setWalkX((x) => {
+            if (current === "walkRight") {
+              if (x >= MAX_WALK_X) {
+                setWalkDir("walkLeft");
+                return MAX_WALK_X - 1;
+              }
+              return x + 1;
+            }
+            if (x <= 0) {
+              setWalkDir("walkRight");
+              return 1;
+            }
+            return x - 1;
+          });
+        }
+      }
     }, FRAME_MS[current]);
     onCleanup(() => clearInterval(timer));
+  });
+
+  const leftPad = createMemo(() => {
+    const current = action();
+    const x = current === "walkRight" || current === "walkLeft" ? walkX() : CENTER_X;
+    return " ".repeat(Math.max(0, Math.min(MAX_WALK_X, x)));
   });
 
   const currentFrame = createMemo<EncodedFrame>(() => {
@@ -297,6 +320,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
           {(rowIdx) => (
             <box flexDirection="row" gap={0}>
               <Show when={(currentFrame()[rowIdx]?.length ?? 0) > 0} fallback={<text wrapMode="none"> </text>}>
+                <text wrapMode="none">{leftPad()}</text>
                 <For each={currentFrame()[rowIdx]}>
                   {(seg) => (
                     <text
