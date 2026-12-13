@@ -10,8 +10,8 @@ import { SCENE_TICK_MS, composeRow, evaluateScene } from "./scenes";
 import type { SceneColors, SceneFrame, ZeldaSceneKind } from "./scenes";
 
 const SIDEBAR_WIDTH = 37;
-const MAX_WALK_X = Math.max(0, SIDEBAR_WIDTH - CANVAS_WIDTH);
-const CENTER_X = Math.floor(MAX_WALK_X / 2);
+const MAX_WALK_SUB_X = Math.max(0, (SIDEBAR_WIDTH - CANVAS_WIDTH) * 2);
+const CENTER_SUB_X = Math.floor(MAX_WALK_SUB_X / 2) & ~1;
 
 const PALETTE_RGBA: readonly RGBA[] = PALETTE.map((hex) => {
   const clean = hex.startsWith("#") ? hex.slice(1) : hex;
@@ -90,8 +90,10 @@ function isBandanaColorName(value: string): value is BandanaColorName {
 }
 
 const FRAME_MS: Record<ZeldaAction, number> = {
-  walkRight: 120,
-  walkLeft: 120,
+  walkRight: 105,
+  walkRightHalf: 105,
+  walkLeft: 105,
+  walkLeftHalf: 105,
   sit: 280,
   drink: 170,
   alert: 170,
@@ -191,7 +193,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   const [hovered, setHovered] = createSignal(false);
   const [frameIndex, setFrameIndex] = createSignal(0);
   const [walkDir, setWalkDir] = createSignal<"walkRight" | "walkLeft">("walkRight");
-  const [walkX, setWalkX] = createSignal(CENTER_X);
+  const [walkSubX, setWalkSubX] = createSignal(CENTER_SUB_X);
   const [idleIdx, setIdleIdx] = createSignal(0);
   const [workLineIdx, setWorkLineIdx] = createSignal(0);
   const [lastActiveAt, setLastActiveAt] = createSignal(Date.now());
@@ -279,45 +281,52 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     const inScene = sceneFrame() !== undefined;
     setFrameIndex(0);
     const frames = ANIMATIONS[current];
-    let steps = 0;
     const timer = setInterval(
       () => {
         setFrameIndex((f) => (f + 1) % frames.length);
-        if (!inScene && (current === "walkRight" || current === "walkLeft")) {
-          steps++;
-          if (steps % 2 === 0 && MAX_WALK_X > 0) {
-            setWalkX((x) => {
-              if (current === "walkRight") {
-                if (x >= MAX_WALK_X) {
-                  setWalkDir("walkLeft");
-                  return MAX_WALK_X - 1;
-                }
-                return x + 1;
+        // Advance 1 sub-pixel (0.5 col) in lockstep with every stride frame for silky-smooth walking!
+        if (!inScene && (current === "walkRight" || current === "walkLeft") && MAX_WALK_SUB_X > 0) {
+          setWalkSubX((x) => {
+            if (current === "walkRight") {
+              if (x >= MAX_WALK_SUB_X) {
+                setWalkDir("walkLeft");
+                return MAX_WALK_SUB_X - 1;
               }
-              if (x <= 0) {
-                setWalkDir("walkRight");
-                return 1;
-              }
-              return x - 1;
-            });
-          }
+              return x + 1;
+            }
+            if (x <= 0) {
+              setWalkDir("walkRight");
+              return 1;
+            }
+            return x - 1;
+          });
         }
       },
-      inScene && (current === "walkRight" || current === "walkLeft") ? 85 : FRAME_MS[current],
+      inScene && (current === "walkRight" || current === "walkLeft") ? 80 : FRAME_MS[current],
     );
     onCleanup(() => clearInterval(timer));
   });
 
-  const currentFrame = createMemo<EncodedFrame>(() => {
-    const frames = ANIMATIONS[action()];
-    return frames[frameIndex() % frames.length] ?? frames[0]!;
+  const zeldaSubX = createMemo(() => {
+    const sf = sceneFrame();
+    if (sf) return Math.max(0, Math.min(MAX_WALK_SUB_X, sf.xSub));
+    const current = action();
+    return current === "walkRight" || current === "walkLeft" ? walkSubX() : CENTER_SUB_X;
   });
 
-  const zeldaOffsetX = createMemo(() => {
-    const sf = sceneFrame();
-    if (sf) return Math.max(0, Math.min(MAX_WALK_X, sf.x));
-    const current = action();
-    return current === "walkRight" || current === "walkLeft" ? walkX() : CENTER_X;
+  const zeldaOffsetX = createMemo(() => Math.floor(zeldaSubX() / 2));
+
+  const currentFrame = createMemo<EncodedFrame>(() => {
+    const base = action();
+    const half = (zeldaSubX() & 1) === 1;
+    const key: ZeldaAction =
+      base === "walkRight" && half
+        ? "walkRightHalf"
+        : base === "walkLeft" && half
+          ? "walkLeftHalf"
+          : base;
+    const frames = ANIMATIONS[key];
+    return frames[frameIndex() % frames.length] ?? frames[0]!;
   });
 
   const headerRight = createMemo(() => {

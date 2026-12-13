@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Slice and chroma-key assets/zelda-sprite.webp into 2x2 Unicode quadrant blocks with a dynamic bandana."""
+"""Slice and chroma-key assets/zelda-sprite.webp into compact 18x6 (36x12 sub-px) 2x2 quadrant blocks."""
 
 import json
 from pathlib import Path
@@ -19,22 +19,21 @@ COL_BANDS = [
     [(2, 173), (177, 347), (350, 520), (523, 694), (697, 867), (871, 1041), (1045, 1215), (1218, 1380)],
 ]
 
-# 22 terminal columns x 7 terminal rows using 2x2 Unicode quadrant blocks -> 44x14 sub-pixels!
-CELL_COLS = 22
-CELL_ROWS = 7
+# Compact 18 cols x 6 terminal rows (36x12 sub-pixels via 2x2 Unicode quadrant blocks).
+# Normalized so 8-col rows (walk, eat) match the exact scale of 10-col rows (sit, sniff, drink, sleep, belly).
+CELL_COLS = 18
+CELL_ROWS = 6
 SUB_W = CELL_COLS * 2
 SUB_H = CELL_ROWS * 2
-SCALE_Y = 21.0 / 164.0
-SCALE_X = SCALE_Y * 2.0
+SCALE_Y_10COL = 11.4 / 108.0
+SCALE_Y_8COL = SCALE_Y_10COL * 0.86
 
 ICY_BLUE_EYE = (104, 232, 255)
 WARM_BROWN_EYE = (216, 132, 48)
 
-# Sentinel tokens mapped to reserved palette indices 0 and 1 so the bandana recolors live at runtime!
 BANDANA_MAIN = "BANDANA_MAIN"
 BANDANA_SHADE = "BANDANA_SHADE"
 
-# 4-bit quadrant mask: bit0=TL, bit1=TR, bit2=BL, bit3=BR
 QUAD_CHARS = [
     " ", "▘", "▝", "▀",
     "▖", "▌", "▞", "▛",
@@ -51,7 +50,7 @@ def is_green_bg(r: int, g: int, b: int) -> bool:
     return False
 
 
-def clean_cell(im: Image.Image, x0: int, y0: int, x1: int, y1: int) -> Image.Image:
+def clean_cell(im: Image.Image, x0: int, y0: int, x1: int, y1: int, anchor_torso: bool = False) -> Image.Image:
     crop = im.crop((x0 + 2, y0 + 2, x1 - 2, y1 - 2)).convert("RGBA")
     cw, ch = crop.size
     cpx = crop.load()
@@ -66,9 +65,21 @@ def clean_cell(im: Image.Image, x0: int, y0: int, x1: int, y1: int) -> Image.Ima
                     g = mx
                 cpx[x, y] = (r, g, b, 255)
     bb = crop.getbbox()
-    if bb:
-        crop = crop.crop(bb)
-    return crop
+    if not bb:
+        return crop
+    if anchor_torso:
+        # Lock torso centroid + ground plane onto a fixed canvas so head & body never jitter mid-stride!
+        xs = [
+            x
+            for y in range(bb[1], bb[1] + int((bb[3] - bb[1]) * 0.55))
+            for x in range(bb[0], bb[2])
+            if cpx[x, y][3] > 0
+        ]
+        cx = sum(xs) / max(1, len(xs))
+        canvas = Image.new("RGBA", (170, 110), (0, 0, 0, 0))
+        canvas.paste(crop, (int(round(88 - cx)), int(round(107 - bb[3]))), crop)
+        return canvas
+    return crop.crop(bb)
 
 
 def sharpen_color(r: int, g: int, b: int):
@@ -105,8 +116,8 @@ def find_eye_point(crop: Image.Image, enabled: bool = True):
     px = crop.load()
     best = None
     best_score = 0.0
-    for y in range(int(h * 0.12), int(h * 0.28)):
-        for x in range(int(w * 0.65), int(w * 0.88)):
+    for y in range(int(h * 0.10), int(h * 0.30)):
+        for x in range(int(w * 0.62), int(w * 0.90)):
             r, g, b, a = px[x, y]
             if a == 0 or (r + g + b) / 3 < 175:
                 continue
@@ -130,7 +141,6 @@ def find_eye_point(crop: Image.Image, enabled: bool = True):
 
 
 def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
-    """Wrap a sleek bandana around Zelda's neck with a front chest V-triangle on upright poses."""
     xs = [x for y in range(SUB_H) for x in range(SUB_W) if grid[y][x] is not None]
     ys = [y for y in range(SUB_H) for x in range(SUB_W) if grid[y][x] is not None]
     if not xs:
@@ -141,13 +151,14 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
     gh = max_y - min_y + 1
 
     specs = {
-        "walk": (0.60, 0.86, 0.28, 0.52, "upright"),
-        "sit": (0.48, 0.86, 0.36, 0.60, "upright"),
-        "alert": (0.54, 0.86, 0.34, 0.58, "upright"),
-        "drink": (0.54, 0.84, 0.42, 0.66, "down"),
-        "eat": (0.64, 0.86, 0.30, 0.60, "down"),
-        "sleep": (0.58, 0.82, 0.30, 0.72, "down"),
-        "belly": (0.58, 0.82, 0.46, 0.82, "belly"),
+        "walk": (0.58, 0.86, 0.28, 0.54, "upright"),
+        "sit": (0.46, 0.86, 0.34, 0.62, "upright"),
+        "alert": (0.52, 0.86, 0.34, 0.60, "upright"),
+        "sniff": (0.50, 0.80, 0.30, 0.64, "down"),
+        "drink": (0.52, 0.84, 0.40, 0.68, "down"),
+        "eat": (0.62, 0.86, 0.28, 0.62, "down"),
+        "sleep": (0.56, 0.82, 0.28, 0.75, "down"),
+        "belly": (0.56, 0.82, 0.44, 0.84, "belly"),
     }
     if pose not in specs:
         return []
@@ -176,12 +187,7 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
         return []
 
     sorted_ys = sorted(by_row.keys())
-    neck_y = sorted_ys[0]
-    for y in sorted_ys:
-        if len(by_row[y]) >= 3:
-            neck_y = y
-            break
-
+    neck_y = next((y for y in sorted_ys if len(by_row[y]) >= 3), sorted_ys[0])
     row_opaque = [x for x in range(max(0, x0 - 2), min(SUB_W, x1 + 4)) if grid[neck_y][x] is not None]
     if not row_opaque:
         return []
@@ -189,10 +195,10 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
     dir_sign = -1 if flip else 1
     if not flip:
         front_x = max(row_opaque)
-        back_x = max(min(by_row[neck_y]), front_x - 5)
+        back_x = max(min(by_row[neck_y]), front_x - 4)
     else:
         front_x = min(row_opaque)
-        back_x = min(max(by_row[neck_y]), front_x + 5)
+        back_x = min(max(by_row[neck_y]), front_x + 4)
 
     out = []
     if style == "upright":
@@ -202,26 +208,31 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
                 is_back = x == lo if not flip else x == hi
                 out.append((x, neck_y, BANDANA_SHADE if is_back else BANDANA_MAIN))
         if neck_y + 1 < SUB_H:
-            for k in (0, 1, 2):
+            for k in (0, 1):
                 tx = front_x - k * dir_sign
                 if 0 <= tx < SUB_W and grid[neck_y + 1][tx] is not None:
-                    out.append((tx, neck_y + 1, BANDANA_MAIN if k < 2 else BANDANA_SHADE))
-        if neck_y + 2 < SUB_H:
-            tx = front_x - 1 * dir_sign
-            if 0 <= tx < SUB_W and grid[neck_y + 2][tx] is not None:
-                out.append((tx, neck_y + 2, BANDANA_SHADE))
+                    out.append((tx, neck_y + 1, BANDANA_MAIN if k == 0 else BANDANA_SHADE))
     else:
-        for idx_y, y in enumerate(sorted_ys[:3]):
+        for idx_y, y in enumerate(sorted_ys[:2]):
             rxs = by_row[y]
             cx = rxs[-1] if not flip else rxs[0]
             for k in (0, 1):
                 tx = cx - k * dir_sign
                 if 0 <= tx < SUB_W and grid[y][tx] is not None:
-                    out.append((tx, y, BANDANA_MAIN if (idx_y == 1 and k == 0) else BANDANA_SHADE))
+                    out.append((tx, y, BANDANA_MAIN if (idx_y == 0 and k == 0) else BANDANA_SHADE))
     return out
 
 
-def sample_subgrid(crop: Image.Image, pose: str, flip: bool = False, eye_rgb=None, detect_eye: bool = True):
+def sample_subgrid(
+    crop: Image.Image,
+    pose: str,
+    scale_y: float,
+    flip: bool = False,
+    eye_rgb=None,
+    detect_eye: bool = True,
+    lift_y: int = 0,
+    shift_x: int = 0,
+):
     eye_pt = find_eye_point(crop, enabled=detect_eye) if eye_rgb else None
     if flip:
         if eye_pt:
@@ -229,14 +240,15 @@ def sample_subgrid(crop: Image.Image, pose: str, flip: bool = False, eye_rgb=Non
         crop = crop.transpose(Image.FLIP_LEFT_RIGHT)
 
     sw, sh = crop.size
-    tw = max(1, min(SUB_W, round(sw * SCALE_X)))
-    th = max(1, min(SUB_H, round(sh * SCALE_Y)))
+    scale_x = scale_y * 2.0
+    tw = max(1, min(SUB_W - 1, round(sw * scale_x)))
+    th = max(1, min(SUB_H, round(sh * scale_y)))
 
     spx = crop.load()
     grid = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
 
-    ox = ((SUB_W - tw) // 2) & ~1
-    oy = SUB_H - th
+    ox = max(0, min(SUB_W - tw, (((SUB_W - tw) // 2) & ~1) + shift_x))
+    oy = max(0, SUB_H - th - lift_y)
 
     eye_cell = None
     if eye_pt:
@@ -260,18 +272,22 @@ def sample_subgrid(crop: Image.Image, pose: str, flip: bool = False, eye_rgb=Non
                         if r > 155 and r > g + 45 and r > b + 45:
                             red_bark.append((r, g, b))
 
+            gx, gy = ox + tx, oy + ty
+            if not (0 <= gx < SUB_W and 0 <= gy < SUB_H):
+                continue
+
             if len(red_bark) >= 2:
                 r = min(255, sum(c[0] for c in red_bark) // len(red_bark) + 20)
                 g = sum(c[1] for c in red_bark) // len(red_bark)
                 b = sum(c[2] for c in red_bark) // len(red_bark)
-                grid[oy + ty][ox + tx] = (r, g, b)
+                grid[gy][gx] = (r, g, b)
                 continue
 
             if len(opaque) / max(1, total) < 0.36:
                 continue
 
             if eye_cell == (tx, ty) and eye_rgb:
-                grid[oy + ty][ox + tx] = eye_rgb
+                grid[gy][gx] = eye_rgb
                 continue
 
             opaque.sort(key=lambda c: c[0] + c[1] + c[2])
@@ -281,7 +297,7 @@ def sample_subgrid(crop: Image.Image, pose: str, flip: bool = False, eye_rgb=Non
             r = sum(c[0] for c in mid) // len(mid)
             g = sum(c[1] for c in mid) // len(mid)
             b = sum(c[2] for c in mid) // len(mid)
-            grid[oy + ty][ox + tx] = sharpen_color(r, g, b)
+            grid[gy][gx] = sharpen_color(r, g, b)
 
     for bx, by, token in find_neck_bandana_cells(grid, pose, flip=flip):
         grid[by][bx] = token
@@ -289,7 +305,6 @@ def sample_subgrid(crop: Image.Image, pose: str, flip: bool = False, eye_rgb=Non
 
 
 def solve_quadrant_cell(tl, tr, bl, br):
-    """Find the optimal 2x2 Unicode quadrant glyph + (fg, bg) preserving dynamic bandana tokens."""
     pts = [tl, tr, bl, br]
     opaque_idx = [i for i, p in enumerate(pts) if p is not None]
     if not opaque_idx:
@@ -305,7 +320,6 @@ def solve_quadrant_cell(tl, tr, bl, br):
             sum(pts[i][2] for i in idxs) // len(idxs),
         )
 
-    # Keep bandana sub-pixels cleanly separated from fur so runtime recoloring stays crisp!
     if bandana_idx:
         main_idx = [i for i in bandana_idx if pts[i] == BANDANA_MAIN]
         shade_idx = [i for i in bandana_idx if pts[i] == BANDANA_SHADE]
@@ -375,30 +389,54 @@ def grid_to_rle_rows(grid):
 def main() -> None:
     im = Image.open(SRC).convert("RGB")
 
-    def extract(row_idx, col_indices, pose, flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True):
+    def extract(
+        row_idx,
+        col_specs,
+        pose,
+        flip=False,
+        eye_rgb=ICY_BLUE_EYE,
+        detect_eye=True,
+        anchor_torso=False,
+        shift_x=0,
+    ):
         y0, y1 = ROW_BANDS[row_idx]
+        scale_y = SCALE_Y_8COL if row_idx in (0, 5) else SCALE_Y_10COL
         frames = []
-        for ci in col_indices:
+        for spec in col_specs:
+            ci, lift_y = spec if isinstance(spec, tuple) else (spec, 0)
             x0, x1 = COL_BANDS[row_idx][ci]
-            crop = clean_cell(im, x0, y0, x1, y1)
-            grid = sample_subgrid(crop, pose=pose, flip=flip, eye_rgb=eye_rgb, detect_eye=detect_eye)
+            crop = clean_cell(im, x0, y0, x1, y1, anchor_torso=anchor_torso)
+            grid = sample_subgrid(
+                crop,
+                pose=pose,
+                scale_y=scale_y,
+                flip=flip,
+                eye_rgb=eye_rgb,
+                detect_eye=detect_eye,
+                lift_y=lift_y,
+                shift_x=shift_x,
+            )
             frames.append(grid_to_rle_rows(grid))
         return frames
 
+    # Torso-anchored bouncy Aussie trot cycle (skips static frames 0-1 and clipped frame 7!)
+    walk_seq = [(2, 0), (3, 0), (4, 1), (5, 0), (6, 1), (5, 0)]
+
     animations = {
-        "walkRight": extract(0, list(range(8)), "walk", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
-        "walkLeft": extract(0, list(range(8)), "walk", flip=True, eye_rgb=WARM_BROWN_EYE, detect_eye=True),
+        "walkRight": extract(0, walk_seq, "walk", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True, anchor_torso=True, shift_x=0),
+        "walkRightHalf": extract(0, walk_seq, "walk", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True, anchor_torso=True, shift_x=1),
+        "walkLeft": extract(0, walk_seq, "walk", flip=True, eye_rgb=WARM_BROWN_EYE, detect_eye=True, anchor_torso=True, shift_x=0),
+        "walkLeftHalf": extract(0, walk_seq, "walk", flip=True, eye_rgb=WARM_BROWN_EYE, detect_eye=True, anchor_torso=True, shift_x=1),
         "sit": extract(1, [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0], "sit", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
         "drink": extract(2, list(range(10)), "drink", flip=False, detect_eye=False),
         "alert": extract(3, [0, 1, 1, 2, 3, 3, 2, 1], "alert", flip=False, detect_eye=False),
-        "jump": extract(3, [0, 1, 1, 2], "alert", flip=False, detect_eye=False),
-        "sniff": extract(3, [2, 3, 3, 3, 2, 3, 3], "alert", flip=False, detect_eye=False),
+        "jump": extract(3, [0, (1, 1), (1, 1), 2], "alert", flip=False, detect_eye=False),
+        "sniff": extract(3, [2, 3, 3, 3, 2, 3, 3], "sniff", flip=False, detect_eye=False),
         "sleep": extract(3, [6, 7, 8, 8, 7, 6], "sleep", flip=False, detect_eye=False),
         "belly": extract(4, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5], "belly", flip=False, detect_eye=False),
         "eat": extract(5, list(range(7)), "eat", flip=False, detect_eye=False),
     }
 
-    # Reserve palette indices 0 and 1 for the dynamic bandana!
     palette = ["#e63946", "#a41d2a"]
     pal_idx = {BANDANA_MAIN: 0, BANDANA_SHADE: 1}
 
@@ -426,7 +464,9 @@ export const BANDANA_SHADE_IDX = 1;
 
 export type ZeldaAction =
   | "walkRight"
+  | "walkRightHalf"
   | "walkLeft"
+  | "walkLeftHalf"
   | "sit"
   | "drink"
   | "alert"

@@ -13,7 +13,8 @@ export interface PropCell {
 
 export interface SceneFrame {
   action: ZeldaAction;
-  x: number;
+  /** Horizontal position in half-column sub-pixels (0..38 for 18-col sprite in 37-col sidebar). */
+  xSub: number;
   caption: string;
   badge: string;
   props: PropCell[];
@@ -56,7 +57,6 @@ export function composeRow(
   const fgs: (RGBA | undefined)[] = Array.from({ length: width }, () => undefined);
   const bgs: (RGBA | undefined)[] = Array.from({ length: width }, () => undefined);
 
-  // Paint Zelda's sprite segments starting at offsetX
   if (spriteRow) {
     let cursor = offsetX;
     for (const [text, fgIdx, bgIdx] of spriteRow) {
@@ -75,7 +75,6 @@ export function composeRow(
     }
   }
 
-  // Paint scene props on top (tennis ball, frisbee, flowers, sparkles)
   for (const p of props) {
     if (p.row === rowIdx && p.x >= 0 && p.x < width) {
       chars[p.x] = p.ch;
@@ -86,7 +85,6 @@ export function composeRow(
     }
   }
 
-  // Run-length encode adjacent cells with identical (fg, bg)
   const segments: ComposedSegment[] = [];
   for (let i = 0; i < width; i++) {
     const ch = chars[i]!;
@@ -110,7 +108,7 @@ function lerpInt(a: number, b: number, t: number): number {
   return Math.round(a + (b - a) * clamp(t, 0, 1));
 }
 
-export const SCENE_TICK_MS = 110;
+export const SCENE_TICK_MS = 100;
 
 export function evaluateScene(kind: ZeldaSceneKind, tick: number, colors: SceneColors): SceneFrame {
   if (kind === "ball") return evalBallScene(tick, colors);
@@ -118,28 +116,26 @@ export function evaluateScene(kind: ZeldaSceneKind, tick: number, colors: SceneC
   return evalFlowersScene(tick, colors);
 }
 
-// -----------------------------------------------------------------------------
-// 1. Tennis Ball Fetch (/zelda ball | /zelda fetch)
-// -----------------------------------------------------------------------------
-const BALL_ARC_ROWS = [2, 1, 1, 2, 3, 5, 6, 4, 3, 4, 6, 5, 6, 6];
+// Canvas has 6 terminal rows (0..5), ground = row 5, xSub = 0..38 (col 0..19)
+const BALL_ARC_ROWS = [2, 1, 0, 1, 2, 4, 5, 3, 2, 3, 5, 4, 5, 5];
 
 function evalBallScene(tick: number, c: SceneColors): SceneFrame {
   const props: PropCell[] = [];
 
   if (tick <= 13) {
     const bx = lerpInt(4, 34, tick / 13);
-    const by = BALL_ARC_ROWS[tick] ?? 6;
+    const by = BALL_ARC_ROWS[tick] ?? 5;
     props.push({ x: bx, row: by, ch: "●", fg: c.tennisBall });
     if (tick >= 1 && tick <= 10) {
       const prevX = lerpInt(4, 34, (tick - 1) / 13);
-      const prevY = BALL_ARC_ROWS[tick - 1] ?? 6;
+      const prevY = BALL_ARC_ROWS[tick - 1] ?? 5;
       if (prevX !== bx || prevY !== by) {
         props.push({ x: prevX, row: prevY, ch: "·", fg: c.trail });
       }
     }
     return {
       action: tick < 8 ? "jump" : "walkRight",
-      x: 1,
+      xSub: 2,
       caption: "Here comes the tennis ball!",
       badge: "● fetch",
       props,
@@ -147,14 +143,13 @@ function evalBallScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 27) {
-    const t = (tick - 14) / 13;
-    const zx = lerpInt(1, 14, t);
-    const jiggleRow = tick === 14 ? 5 : 6;
+  if (tick <= 31) {
+    const xSub = lerpInt(2, 34, (tick - 14) / 17);
+    const jiggleRow = tick === 14 ? 4 : 5;
     props.push({ x: 34, row: jiggleRow, ch: "●", fg: c.tennisBall });
     return {
       action: "walkRight",
-      x: zx,
+      xSub,
       caption: "Zelda sprints after the ball!",
       badge: "● chase",
       props,
@@ -162,15 +157,15 @@ function evalBallScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 32) {
-    props.push({ x: 34, row: 5, ch: "●", fg: c.tennisBall });
+  if (tick <= 36) {
+    props.push({ x: 34, row: 4, ch: "●", fg: c.tennisBall });
     if (tick % 2 === 0) {
-      props.push({ x: 32, row: 2, ch: "✦", fg: c.sparkle });
-      props.push({ x: 35, row: 3, ch: "·", fg: c.sparkle });
+      props.push({ x: 32, row: 1, ch: "✦", fg: c.sparkle });
+      props.push({ x: 35, row: 2, ch: "·", fg: c.sparkle });
     }
     return {
       action: "sniff",
-      x: 14,
+      xSub: 34,
       caption: "Got it!! Good girl Zelda!",
       badge: "● catch!",
       props,
@@ -178,14 +173,13 @@ function evalBallScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 47) {
-    const t = (tick - 33) / 14;
-    const zx = lerpInt(14, 3, t);
-    // Carry tennis ball in her mouth on the left snout!
-    props.push({ x: zx + 1, row: 3, ch: "●", fg: c.tennisBall });
+  if (tick <= 54) {
+    const xSub = lerpInt(34, 8, (tick - 37) / 17);
+    const col = Math.floor(xSub / 2);
+    props.push({ x: col, row: 2, ch: "●", fg: c.tennisBall });
     return {
       action: "walkLeft",
-      x: zx,
+      xSub,
       caption: "Bringing the ball back to you!",
       badge: "● return",
       props,
@@ -193,43 +187,39 @@ function evalBallScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  // Victory belly rub with the ball resting beside her
-  props.push({ x: 3, row: 6, ch: "●", fg: c.tennisBall });
+  props.push({ x: 6, row: 5, ch: "●", fg: c.tennisBall });
   if (tick % 2 === 0) {
-    props.push({ x: 18, row: 1, ch: "♥", fg: c.pink });
+    props.push({ x: 20, row: 0, ch: "♥", fg: c.pink });
   }
   return {
     action: "belly",
-    x: 7,
+    xSub: 18,
     caption: "Dropped it! Ready to throw again ♥",
     badge: "● good!",
     props,
-    done: tick >= 58,
+    done: tick >= 66,
   };
 }
 
-// -----------------------------------------------------------------------------
-// 2. Frisbee Catch (/zelda frisbee)
-// -----------------------------------------------------------------------------
 function evalFrisbeeScene(tick: number, c: SceneColors): SceneFrame {
   const props: PropCell[] = [];
   const spinColor = tick % 2 === 0 ? c.frisbeeA : c.frisbeeB;
   const discChar = tick % 2 === 0 ? "═" : "━";
 
-  if (tick <= 21) {
-    const t = tick / 21;
-    const fx = lerpInt(1, 29, t);
-    const fy = tick < 6 ? 1 : tick < 15 ? 1 + (tick % 3 === 0 ? 1 : 0) : 2;
+  if (tick <= 23) {
+    const t = tick / 23;
+    const fx = lerpInt(1, 30, t);
+    const fy = tick < 7 ? 0 : tick < 17 ? (tick % 4 === 0 ? 1 : 0) : 1;
     props.push({ x: fx, row: fy, ch: discChar, fg: spinColor });
     props.push({ x: fx + 1, row: fy, ch: discChar, fg: c.frisbeeA });
     props.push({ x: fx + 2, row: fy, ch: discChar, fg: spinColor });
     if (fx > 2) {
       props.push({ x: fx - 2, row: fy, ch: "·", fg: c.trail });
     }
-    const zx = lerpInt(0, 12, t);
+    const xSub = lerpInt(0, 30, t);
     return {
       action: "walkRight",
-      x: zx,
+      xSub,
       caption: "Zelda tracks the frisbee!",
       badge: "═ zoom!",
       props,
@@ -237,22 +227,21 @@ function evalFrisbeeScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 32) {
-    // Mid-air leap catch!
-    const fx = 30;
-    const fy = tick < 27 ? 2 : 3;
+  if (tick <= 34) {
+    const fx = 31;
+    const fy = tick < 29 ? 1 : 2;
     props.push({ x: fx, row: fy, ch: "═", fg: c.frisbeeA });
     props.push({ x: fx + 1, row: fy, ch: "═", fg: c.frisbeeB });
     if (tick % 2 === 0) {
-      props.push({ x: 28, row: 1, ch: "✦", fg: c.sparkle });
-      props.push({ x: 33, row: 1, ch: "★", fg: c.sparkle });
+      props.push({ x: 29, row: 0, ch: "✦", fg: c.sparkle });
+      props.push({ x: 34, row: 0, ch: "★", fg: c.sparkle });
     } else {
-      props.push({ x: 29, row: 0, ch: "·", fg: c.sparkle });
-      props.push({ x: 34, row: 2, ch: "✦", fg: c.sparkle });
+      props.push({ x: 30, row: 0, ch: "·", fg: c.sparkle });
+      props.push({ x: 35, row: 1, ch: "✦", fg: c.sparkle });
     }
     return {
       action: "jump",
-      x: 13,
+      xSub: 32,
       caption: "MID-AIR FRISBEE CATCH!! ★",
       badge: "★ catch!",
       props,
@@ -260,14 +249,14 @@ function evalFrisbeeScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 47) {
-    const t = (tick - 33) / 14;
-    const zx = lerpInt(13, 4, t);
-    props.push({ x: zx, row: 3, ch: "═", fg: c.frisbeeA });
-    props.push({ x: zx + 1, row: 3, ch: "═", fg: c.frisbeeB });
+  if (tick <= 52) {
+    const xSub = lerpInt(32, 10, (tick - 35) / 17);
+    const col = Math.floor(xSub / 2);
+    props.push({ x: Math.max(0, col - 1), row: 2, ch: "═", fg: c.frisbeeA });
+    props.push({ x: col, row: 2, ch: "═", fg: c.frisbeeB });
     return {
       action: "walkLeft",
-      x: zx,
+      xSub,
       caption: "Zelda prances back with it!",
       badge: "═ proud",
       props,
@@ -275,54 +264,49 @@ function evalFrisbeeScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  props.push({ x: 2, row: 6, ch: "═", fg: c.frisbeeA });
-  props.push({ x: 3, row: 6, ch: "═", fg: c.frisbeeB });
-  props.push({ x: 4, row: 6, ch: "═", fg: c.frisbeeA });
+  props.push({ x: 4, row: 5, ch: "═", fg: c.frisbeeA });
+  props.push({ x: 5, row: 5, ch: "═", fg: c.frisbeeB });
+  props.push({ x: 6, row: 5, ch: "═", fg: c.frisbeeA });
   if (tick % 2 === 0) {
-    props.push({ x: 21, row: 1, ch: "♥", fg: c.pink });
+    props.push({ x: 22, row: 0, ch: "♥", fg: c.pink });
   }
   return {
     action: "belly",
-    x: 7,
+    xSub: 18,
     caption: "10/10 Aussie frisbee catch ♥",
     badge: "★ 10/10",
     props,
-    done: tick >= 58,
+    done: tick >= 64,
   };
 }
 
-// -----------------------------------------------------------------------------
-// 3. Smelling Wildflowers (/zelda flowers | /zelda sniff)
-// -----------------------------------------------------------------------------
-function flowerPatchProps(tick: number, c: SceneColors, sway = true): PropCell[] {
-  const shift = sway && tick % 8 >= 4 ? 1 : 0;
+function flowerPatchProps(tick: number, c: SceneColors): PropCell[] {
+  const shift = tick % 8 >= 4;
   return [
-    // Green grass base & stems (cols 29..35, rows 5..6)
-    { x: 29, row: 6, ch: "╽", fg: c.stem },
-    { x: 30, row: 6, ch: "‚", fg: c.grass },
-    { x: 31, row: 6, ch: "┃", fg: c.stem },
-    { x: 32, row: 6, ch: "‚", fg: c.grass },
-    { x: 33, row: 6, ch: "╽", fg: c.stem },
-    { x: 34, row: 6, ch: "‚", fg: c.grass },
-    { x: 35, row: 6, ch: "┃", fg: c.stem },
-    { x: 31, row: 5, ch: "╿", fg: c.stem },
-    { x: 35, row: 5, ch: "╿", fg: c.stem },
-    // Colorful blossoms!
-    { x: 29, row: 5, ch: "✿", fg: c.pink },
-    { x: 31 + (shift ? 0 : 0), row: 4, ch: shift ? "❀" : "✿", fg: c.yellow },
-    { x: 33, row: 5, ch: "❀", fg: c.lavender },
-    { x: 35, row: 4, ch: shift ? "✿" : "❀", fg: c.sky },
+    { x: 29, row: 5, ch: "╽", fg: c.stem },
+    { x: 30, row: 5, ch: "‚", fg: c.grass },
+    { x: 31, row: 5, ch: "┃", fg: c.stem },
+    { x: 32, row: 5, ch: "‚", fg: c.grass },
+    { x: 33, row: 5, ch: "╽", fg: c.stem },
+    { x: 34, row: 5, ch: "‚", fg: c.grass },
+    { x: 35, row: 5, ch: "┃", fg: c.stem },
+    { x: 31, row: 4, ch: "╿", fg: c.stem },
+    { x: 35, row: 4, ch: "╿", fg: c.stem },
+    { x: 29, row: 4, ch: "✿", fg: c.pink },
+    { x: 31, row: 3, ch: shift ? "❀" : "✿", fg: c.yellow },
+    { x: 33, row: 4, ch: "❀", fg: c.lavender },
+    { x: 35, row: 3, ch: shift ? "✿" : "❀", fg: c.sky },
   ];
 }
 
 function evalFlowersScene(tick: number, c: SceneColors): SceneFrame {
-  const props = flowerPatchProps(tick, c, true);
+  const props = flowerPatchProps(tick, c);
 
-  if (tick <= 14) {
-    const zx = lerpInt(1, 9, tick / 14);
+  if (tick <= 18) {
+    const xSub = lerpInt(2, 24, tick / 18);
     return {
       action: "walkRight",
-      x: zx,
+      xSub,
       caption: "Zelda spots some wildflowers ✿",
       badge: "✿ stroll",
       props,
@@ -330,18 +314,17 @@ function evalFlowersScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 44) {
-    // Floating scent wisps rising gently from the blossoms
-    const phase = (tick - 15) % 6;
+  if (tick <= 46) {
+    const phase = (tick - 19) % 6;
     if (phase < 4) {
-      props.push({ x: 30, row: 3 - Math.floor(phase / 2), ch: "~", fg: c.pink });
+      props.push({ x: 30, row: clamp(2 - Math.floor(phase / 2), 0, 2), ch: "~", fg: c.pink });
     }
     if (phase >= 2) {
-      props.push({ x: 33, row: 3 - Math.floor((phase - 2) / 2), ch: "·", fg: c.yellow });
+      props.push({ x: 33, row: clamp(2 - Math.floor((phase - 2) / 2), 0, 2), ch: "·", fg: c.yellow });
     }
     return {
       action: "sniff",
-      x: 9,
+      xSub: 24,
       caption: "*sniff sniff* smells like spring ✿",
       badge: "✿ sniff",
       props,
@@ -349,15 +332,14 @@ function evalFlowersScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick <= 51) {
-    // Cute sneeze hop with fluttering petals!
-    const rise = tick - 45;
-    props.push({ x: 28 - (rise % 3), row: clamp(3 - Math.floor(rise / 2), 0, 3), ch: "✿", fg: c.pink });
-    props.push({ x: 32, row: clamp(2 - Math.floor(rise / 3), 0, 2), ch: "❀", fg: c.yellow });
-    props.push({ x: 34, row: clamp(3 - Math.floor(rise / 2), 1, 3), ch: "·", fg: c.lavender });
+  if (tick <= 53) {
+    const rise = tick - 47;
+    props.push({ x: 28 - (rise % 3), row: clamp(2 - Math.floor(rise / 2), 0, 2), ch: "✿", fg: c.pink });
+    props.push({ x: 32, row: clamp(1 - Math.floor(rise / 3), 0, 1), ch: "❀", fg: c.yellow });
+    props.push({ x: 34, row: clamp(2 - Math.floor(rise / 2), 0, 2), ch: "·", fg: c.lavender });
     return {
       action: "jump",
-      x: 8,
+      xSub: 22,
       caption: "*achoo!* Petals everywhere! ✿",
       badge: "✿ achoo!",
       props,
@@ -366,14 +348,14 @@ function evalFlowersScene(tick: number, c: SceneColors): SceneFrame {
   }
 
   if (tick % 4 < 2) {
-    props.push({ x: 30, row: 2, ch: "♥", fg: c.pink });
+    props.push({ x: 30, row: 1, ch: "♥", fg: c.pink });
   }
   return {
     action: "sit",
-    x: 8,
+    xSub: 22,
     caption: "Zelda loves the wildflowers ♥",
     badge: "✿ happy",
     props,
-    done: tick >= 64,
+    done: tick >= 66,
   };
 }
