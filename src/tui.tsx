@@ -189,6 +189,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   const { data } = context;
 
   const [hovered, setHovered] = createSignal(false);
+  const [hoveredBtn, setHoveredBtn] = createSignal<string | undefined>(undefined);
   const [frameIndex, setFrameIndex] = createSignal(0);
   const [walkDir, setWalkDir] = createSignal<"walkRight" | "walkLeft">("walkRight");
   const [walkSubX, setWalkSubX] = createSignal(CENTER_SUB_X);
@@ -363,7 +364,103 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     return " ".repeat(Math.max(1, SIDEBAR_WIDTH - left.length - right.length));
   });
 
+  const handleClick = () => {
+    touchActivity();
+    if (controller.napping()) controller.wake();
+    controller.bellyRub();
+  };
+
+  const btnHoverBg = hexToRgba("#334155");
+  const btnBaseBg = hexToRgba("#1e2430");
+
+  interface MiniBtn {
+    id: string;
+    label: string;
+    hint: string;
+    color: () => RGBA;
+    onClick: () => void;
+  }
+
+  const miniButtons: readonly MiniBtn[] = [
+    { id: "pet", label: " ♥ ", hint: "Belly rubs ♥", color: () => SCENE_COLORS.pink, onClick: handleClick },
+    {
+      id: "ball",
+      label: " ● ",
+      hint: "Throw tennis ball ●",
+      color: () => SCENE_COLORS.tennisBall,
+      onClick: () => {
+        touchActivity();
+        controller.startScene("ball");
+      },
+    },
+    {
+      id: "frisbee",
+      label: " ═ ",
+      hint: "Throw frisbee ═",
+      color: () => SCENE_COLORS.frisbeeA,
+      onClick: () => {
+        touchActivity();
+        controller.startScene("frisbee");
+      },
+    },
+    {
+      id: "flowers",
+      label: " ✿ ",
+      hint: "Smell wildflowers ✿",
+      color: () => SCENE_COLORS.yellow,
+      onClick: () => {
+        touchActivity();
+        controller.startScene("flowers");
+      },
+    },
+    {
+      id: "eat",
+      label: " eat ",
+      hint: "Feed kibble treat",
+      color: () => hexToRgba("#e08e4c"),
+      onClick: () => {
+        touchActivity();
+        controller.eat();
+      },
+    },
+    {
+      id: "sip",
+      label: " sip ",
+      hint: "Water bowl break",
+      color: () => SCENE_COLORS.sky,
+      onClick: () => {
+        touchActivity();
+        controller.drink();
+      },
+    },
+    {
+      id: "nap",
+      label: " zzz ",
+      hint: "Toggle nap mode",
+      color: () => SCENE_COLORS.lavender,
+      onClick: () => {
+        touchActivity();
+        controller.toggleNap();
+      },
+    },
+    {
+      id: "bandana",
+      label: " ◈ ",
+      hint: "Change bandana color",
+      color: () => controller.bandana().main,
+      onClick: () => {
+        touchActivity();
+        controller.cycleBandana();
+      },
+    },
+  ];
+
   const caption = createMemo(() => {
+    const btnId = hoveredBtn();
+    if (btnId) {
+      const btn = miniButtons.find((b) => b.id === btnId);
+      if (btn) return btn.hint;
+    }
     if (hasPermission()) return "Arf! Zelda wants your attention!";
     const sf = sceneFrame();
     if (sf) return sf.caption;
@@ -394,12 +491,6 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     if (act === "drink") return hexToRgba("#68c4ff");
     if (act === "sleep") return hexToRgba("#94b8ff");
     return context.theme.text.muted;
-  };
-
-  const handleClick = () => {
-    touchActivity();
-    if (controller.napping()) controller.wake();
-    controller.bellyRub();
   };
 
   const resolveColor = (idx: number): RGBA | undefined => {
@@ -455,14 +546,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   });
 
   return (
-    <box
-      flexDirection="column"
-      gap={0}
-      backgroundColor={context.theme.background.raised.base}
-      onMouseUp={handleClick}
-      onMouseOver={() => setHovered(true)}
-      onMouseOut={() => setHovered(false)}
-    >
+    <box flexDirection="column" gap={0} backgroundColor={context.theme.background.raised.base}>
       <box flexDirection="row" gap={0}>
         <text fg={context.theme.text.base} attributes={TextAttributes.BOLD} wrapMode="none">
           Zelda
@@ -475,7 +559,13 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
         </text>
       </box>
 
-      <box flexDirection="column" gap={0}>
+      <box
+        flexDirection="column"
+        gap={0}
+        onMouseUp={handleClick}
+        onMouseOver={() => setHovered(true)}
+        onMouseOut={() => setHovered(false)}
+      >
         <For each={composedRows()}>
           {(row) => (
             <box flexDirection="row" gap={0}>
@@ -491,7 +581,25 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
         </For>
       </box>
 
-      <text fg={hovered() ? hexToRgba("#ff789e") : context.theme.text.muted} wrapMode="none">
+      <box flexDirection="row" gap={1}>
+        <For each={miniButtons}>
+          {(btn) => (
+            <text
+              fg={btn.color()}
+              bg={hoveredBtn() === btn.id ? btnHoverBg : btnBaseBg}
+              attributes={hoveredBtn() === btn.id ? TextAttributes.BOLD : 0}
+              wrapMode="none"
+              onMouseUp={btn.onClick}
+              onMouseOver={() => setHoveredBtn(btn.id)}
+              onMouseOut={() => setHoveredBtn((cur) => (cur === btn.id ? undefined : cur))}
+            >
+              {btn.label}
+            </text>
+          )}
+        </For>
+      </box>
+
+      <text fg={hovered() || hoveredBtn() ? hexToRgba("#ff789e") : context.theme.text.muted} wrapMode="none">
         {centerLine(caption())}
       </text>
     </box>
