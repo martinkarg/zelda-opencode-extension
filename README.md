@@ -49,6 +49,9 @@ Run `/zelda` in the prompt (or use the command palette):
 | Command | Action |
 |---|---|
 | `/zelda` or `/zelda pet` | Belly rubs (rolls onto her back wiggling paws) |
+| `/zelda ball` or `/zelda fetch` | Tosses a bouncing tennis ball for Zelda to chase and bring back |
+| `/zelda frisbee` | Throws a spinning frisbee for a mid-air Aussie leap catch |
+| `/zelda flowers` or `/zelda sniff` | Blooms wildflowers for Zelda to sniff (with a cute petal sneeze!) |
 | `/zelda treat` or `/zelda eat` | Munches kibble from her food bowl |
 | `/zelda water` or `/zelda drink` | Drinks from her blue water bowl |
 | `/zelda play` or `/zelda bark` | Jumps and does a play bow |

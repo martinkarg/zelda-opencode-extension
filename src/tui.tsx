@@ -6,6 +6,8 @@ import type { Context } from "@opencode/plugin/tui/context";
 import { RGBA, TextAttributes } from "@opentui/core";
 import { ANIMATIONS, BANDANA_MAIN_IDX, BANDANA_SHADE_IDX, CANVAS_ROWS, CANVAS_WIDTH, PALETTE } from "./sprites-data";
 import type { EncodedFrame, ZeldaAction } from "./sprites-data";
+import { SCENE_TICK_MS, composeRow, evaluateScene } from "./scenes";
+import type { SceneColors, SceneFrame, ZeldaSceneKind } from "./scenes";
 
 const SIDEBAR_WIDTH = 37;
 const MAX_WALK_X = Math.max(0, SIDEBAR_WIDTH - CANVAS_WIDTH);
@@ -34,6 +36,20 @@ function hexToRgba(hex: string): RGBA {
   }
   return cached;
 }
+
+const SCENE_COLORS: SceneColors = {
+  tennisBall: hexToRgba("#c8ff2e"),
+  trail: hexToRgba("#94a3b8"),
+  frisbeeA: hexToRgba("#ff5e7e"),
+  frisbeeB: hexToRgba("#68e8ff"),
+  sparkle: hexToRgba("#ffd644"),
+  stem: hexToRgba("#34d399"),
+  grass: hexToRgba("#16a34a"),
+  pink: hexToRgba("#ff7eb6"),
+  yellow: hexToRgba("#ffd644"),
+  lavender: hexToRgba("#c084fc"),
+  sky: hexToRgba("#68e8ff"),
+};
 
 export type BandanaColorName =
   | "red"
@@ -74,11 +90,13 @@ function isBandanaColorName(value: string): value is BandanaColorName {
 }
 
 const FRAME_MS: Record<ZeldaAction, number> = {
-  walkRight: 130,
-  walkLeft: 130,
+  walkRight: 120,
+  walkLeft: 120,
   sit: 280,
   drink: 170,
   alert: 170,
+  jump: 140,
+  sniff: 210,
   sleep: 950,
   belly: 150,
   eat: 170,
@@ -125,15 +143,23 @@ function pick<T>(arr: readonly T[], index: number): T {
   return arr[Math.abs(index) % arr.length]!;
 }
 
+interface ActiveScene {
+  kind: ZeldaSceneKind;
+  tick: number;
+}
+
 interface ZeldaController {
   actionOverride: () => ZeldaAction | undefined;
   captionOverride: () => string | undefined;
+  activeScene: () => ActiveScene | undefined;
   napping: () => boolean;
   pets: () => number;
   treats: () => number;
+  fetches: () => number;
   bandana: () => { main: RGBA; shade: RGBA; label: string };
   setBandanaMode: (mode: BandanaMode) => void;
   cycleBandana: () => string;
+  startScene: (kind: ZeldaSceneKind) => void;
   bellyRub: () => void;
   eat: () => void;
   drink: () => void;
@@ -215,7 +241,6 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     }
   });
 
-  // Autonomous idle behavior cycle (sit -> ear scratch -> drink water -> short trot -> sit)
   const roamTimer = setInterval(() => {
     setIdleIdx((i) => (i + 1) % IDLE_ROAM.length);
   }, 14_000);
@@ -230,8 +255,17 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     clearInterval(sleepCheck);
   });
 
+  const sceneFrame = createMemo<SceneFrame | undefined>(() => {
+    if (hasPermission()) return undefined;
+    const sc = controller.activeScene();
+    if (!sc) return undefined;
+    return evaluateScene(sc.kind, sc.tick, SCENE_COLORS);
+  });
+
   const action = createMemo<ZeldaAction>(() => {
     if (hasPermission()) return "alert";
+    const sf = sceneFrame();
+    if (sf) return sf.action;
     const override = controller.actionOverride();
     if (override) return override;
     if (isRunning()) return walkDir();
@@ -242,38 +276,36 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
 
   createEffect(() => {
     const current = action();
+    const inScene = sceneFrame() !== undefined;
     setFrameIndex(0);
     const frames = ANIMATIONS[current];
     let steps = 0;
-    const timer = setInterval(() => {
-      setFrameIndex((f) => (f + 1) % frames.length);
-      if (current === "walkRight" || current === "walkLeft") {
-        steps++;
-        if (steps % 2 === 0 && MAX_WALK_X > 0) {
-          setWalkX((x) => {
-            if (current === "walkRight") {
-              if (x >= MAX_WALK_X) {
-                setWalkDir("walkLeft");
-                return MAX_WALK_X - 1;
+    const timer = setInterval(
+      () => {
+        setFrameIndex((f) => (f + 1) % frames.length);
+        if (!inScene && (current === "walkRight" || current === "walkLeft")) {
+          steps++;
+          if (steps % 2 === 0 && MAX_WALK_X > 0) {
+            setWalkX((x) => {
+              if (current === "walkRight") {
+                if (x >= MAX_WALK_X) {
+                  setWalkDir("walkLeft");
+                  return MAX_WALK_X - 1;
+                }
+                return x + 1;
               }
-              return x + 1;
-            }
-            if (x <= 0) {
-              setWalkDir("walkRight");
-              return 1;
-            }
-            return x - 1;
-          });
+              if (x <= 0) {
+                setWalkDir("walkRight");
+                return 1;
+              }
+              return x - 1;
+            });
+          }
         }
-      }
-    }, FRAME_MS[current]);
+      },
+      inScene && (current === "walkRight" || current === "walkLeft") ? 85 : FRAME_MS[current],
+    );
     onCleanup(() => clearInterval(timer));
-  });
-
-  const leftPad = createMemo(() => {
-    const current = action();
-    const x = current === "walkRight" || current === "walkLeft" ? walkX() : CENTER_X;
-    return " ".repeat(Math.max(0, Math.min(MAX_WALK_X, x)));
   });
 
   const currentFrame = createMemo<EncodedFrame>(() => {
@@ -281,10 +313,19 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     return frames[frameIndex() % frames.length] ?? frames[0]!;
   });
 
+  const zeldaOffsetX = createMemo(() => {
+    const sf = sceneFrame();
+    if (sf) return Math.max(0, Math.min(MAX_WALK_X, sf.x));
+    const current = action();
+    return current === "walkRight" || current === "walkLeft" ? walkX() : CENTER_X;
+  });
+
   const headerRight = createMemo(() => {
+    if (hasPermission()) return "! arf";
+    const sf = sceneFrame();
+    if (sf) return sf.badge;
     const act = action();
     const pets = controller.pets();
-    if (hasPermission()) return "! arf";
     if (act === "sleep") return "zzz";
     if (act === "walkRight" || act === "walkLeft") return isRunning() ? "patrol" : "trotting";
     if (act === "eat") return "cronch";
@@ -300,9 +341,11 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   });
 
   const caption = createMemo(() => {
+    if (hasPermission()) return "Arf! Zelda wants your attention!";
+    const sf = sceneFrame();
+    if (sf) return sf.caption;
     const custom = controller.captionOverride();
     if (custom) return custom;
-    if (hasPermission()) return "Arf! Zelda wants your attention!";
     const act = action();
     if (act === "walkRight" || act === "walkLeft") {
       return isRunning() ? pick(WORK_LINES, workLineIdx()) : "Zelda is trotting around";
@@ -317,6 +360,10 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
 
   const accentColor = () => {
     if (hasPermission()) return hexToRgba("#ffd644");
+    const sc = controller.activeScene();
+    if (sc?.kind === "ball") return SCENE_COLORS.tennisBall;
+    if (sc?.kind === "frisbee") return SCENE_COLORS.frisbeeA;
+    if (sc?.kind === "flowers") return SCENE_COLORS.pink;
     const act = action();
     if (act === "belly") return hexToRgba("#ff789e");
     if (act === "walkRight" || act === "walkLeft") return hexToRgba("#68e8ff");
@@ -339,8 +386,14 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     return PALETTE_RGBA[idx];
   };
 
-  // Fixed row indices so the sidebar height stays rock-steady at CANVAS_ROWS
   const rowIndices = Array.from({ length: CANVAS_ROWS }, (_, i) => i);
+
+  const composedRows = createMemo(() => {
+    const frame = currentFrame();
+    const ox = zeldaOffsetX();
+    const props = sceneFrame()?.props ?? [];
+    return rowIndices.map((rowIdx) => composeRow(rowIdx, frame[rowIdx], ox, props, SIDEBAR_WIDTH, resolveColor));
+  });
 
   return (
     <box
@@ -364,19 +417,16 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
       </box>
 
       <box flexDirection="column" gap={0}>
-        <For each={rowIndices}>
-          {(rowIdx) => (
+        <For each={composedRows()}>
+          {(row) => (
             <box flexDirection="row" gap={0}>
-              <Show when={(currentFrame()[rowIdx]?.length ?? 0) > 0} fallback={<text wrapMode="none"> </text>}>
-                <text wrapMode="none">{leftPad()}</text>
-                <For each={currentFrame()[rowIdx]}>
-                  {(seg) => (
-                    <text fg={resolveColor(seg[1])} bg={resolveColor(seg[2])} wrapMode="none">
-                      {seg[0]}
-                    </text>
-                  )}
-                </For>
-              </Show>
+              <For each={row}>
+                {(seg) => (
+                  <text fg={seg.fg} bg={seg.bg} wrapMode="none">
+                    {seg.text}
+                  </text>
+                )}
+              </For>
             </box>
           )}
         </For>
@@ -401,15 +451,24 @@ export default Plugin.define({
         : "auto";
 
     const [stats, updateStats] = context.storage.store("zelda-stats", {
-      initial: { pets: 0, treats: 0, napping: false, bandana: initialBandana as BandanaMode },
+      initial: { pets: 0, treats: 0, fetches: 0, napping: false, bandana: initialBandana as BandanaMode },
     });
 
     const [autoBandanaIdx, setAutoBandanaIdx] = createSignal(0);
     const [actionOverride, setActionOverride] = createSignal<ZeldaAction | undefined>(undefined);
     const [captionOverride, setCaptionOverride] = createSignal<string | undefined>(undefined);
+    const [activeScene, setActiveScene] = createSignal<ActiveScene | undefined>(undefined);
     let overrideTimer: ReturnType<typeof setTimeout> | undefined;
+    let sceneTimer: ReturnType<typeof setInterval> | undefined;
 
-    // Gently cycle bandana colors every 16s when in "auto" mode
+    const stopScene = () => {
+      if (sceneTimer) {
+        clearInterval(sceneTimer);
+        sceneTimer = undefined;
+      }
+      setActiveScene(undefined);
+    };
+
     const bandanaTimer = setInterval(() => {
       if ((stats.bandana ?? "auto") === "auto") {
         setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
@@ -428,6 +487,7 @@ export default Plugin.define({
     });
 
     const triggerAction = (act: ZeldaAction, caption: string, durationMs = 4500) => {
+      stopScene();
       if (overrideTimer) clearTimeout(overrideTimer);
       setActionOverride(act);
       setCaptionOverride(caption);
@@ -440,9 +500,11 @@ export default Plugin.define({
     const controller: ZeldaController = {
       actionOverride,
       captionOverride,
+      activeScene,
       napping: () => stats.napping,
       pets: () => stats.pets,
       treats: () => stats.treats,
+      fetches: () => stats.fetches ?? 0,
       bandana,
       setBandanaMode(mode: BandanaMode) {
         void updateStats((draft) => {
@@ -458,6 +520,42 @@ export default Plugin.define({
           draft.bandana = next.name;
         });
         return next.name;
+      },
+      startScene(kind: ZeldaSceneKind) {
+        if (overrideTimer) clearTimeout(overrideTimer);
+        setActionOverride(undefined);
+        setCaptionOverride(undefined);
+        stopScene();
+        if ((stats.bandana ?? "auto") === "auto") {
+          setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
+        }
+        if (kind === "ball" || kind === "frisbee") {
+          const nextFetches = (stats.fetches ?? 0) + 1;
+          void updateStats((draft) => {
+            draft.fetches = nextFetches;
+            draft.napping = false;
+          });
+        } else {
+          void updateStats((draft) => {
+            draft.napping = false;
+          });
+        }
+        setActiveScene({ kind, tick: 0 });
+        sceneTimer = setInterval(() => {
+          setActiveScene((prev) => {
+            if (!prev) return undefined;
+            const nextTick = prev.tick + 1;
+            const evaluated = evaluateScene(prev.kind, nextTick, SCENE_COLORS);
+            if (evaluated.done) {
+              if (sceneTimer) {
+                clearInterval(sceneTimer);
+                sceneTimer = undefined;
+              }
+              return undefined;
+            }
+            return { kind: prev.kind, tick: nextTick };
+          });
+        }, SCENE_TICK_MS);
       },
       bellyRub() {
         const nextPets = stats.pets + 1;
@@ -499,6 +597,7 @@ export default Plugin.define({
           draft.napping = next;
         });
         if (next) {
+          stopScene();
           if (overrideTimer) clearTimeout(overrideTimer);
           setActionOverride(undefined);
           setCaptionOverride(undefined);
@@ -512,7 +611,7 @@ export default Plugin.define({
         });
       },
       celebrate(caption = "Done! Belly rubs earned ♥") {
-        if (!stats.napping) {
+        if (!stats.napping && !activeScene()) {
           if ((stats.bandana ?? "auto") === "auto") {
             setAutoBandanaIdx((i) => (i + 1) % BANDANA_COLORS.length);
           }
@@ -526,14 +625,38 @@ export default Plugin.define({
       commands: [
         {
           id: "zelda.interact",
-          title: "Interact with Zelda (/zelda [pet|treat|water|play|nap|wake|bandana <color>])",
+          title: "Interact with Zelda (/zelda [pet|ball|frisbee|flowers|treat|water|play|nap|bandana])",
           group: "Zelda",
           palette: true,
           slash: { name: "zelda", arguments: true },
           run: (input) => {
             const parts = (input ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
             const arg = parts[0] ?? "";
-            if (arg === "bandana" || arg === "collar") {
+            if (arg === "ball" || arg === "fetch" || arg === "tennis") {
+              controller.startScene("ball");
+              context.ui.toast.show({
+                title: "Zelda ●",
+                message: "Tossed a tennis ball!",
+                variant: "success",
+                duration: 2200,
+              });
+            } else if (arg === "frisbee" || arg === "disc") {
+              controller.startScene("frisbee");
+              context.ui.toast.show({
+                title: "Zelda ═",
+                message: "Threw the frisbee!",
+                variant: "success",
+                duration: 2200,
+              });
+            } else if (arg === "flowers" || arg === "flower" || arg === "sniff") {
+              controller.startScene("flowers");
+              context.ui.toast.show({
+                title: "Zelda ✿",
+                message: "Planted wildflowers for Zelda to sniff!",
+                variant: "info",
+                duration: 2200,
+              });
+            } else if (arg === "bandana" || arg === "collar") {
               const colorArg = parts[1];
               if (!colorArg) {
                 const next = controller.cycleBandana();
@@ -591,7 +714,7 @@ export default Plugin.define({
                 variant: "info",
                 duration: 2200,
               });
-            } else if (arg === "play" || arg === "bark" || arg === "fetch") {
+            } else if (arg === "play" || arg === "bark") {
               controller.play();
               context.ui.toast.show({
                 title: "Zelda",
@@ -619,6 +742,27 @@ export default Plugin.define({
               });
             }
           },
+        },
+        {
+          id: "zelda.ball",
+          title: "Throw Zelda a tennis ball",
+          group: "Zelda",
+          palette: true,
+          run: () => controller.startScene("ball"),
+        },
+        {
+          id: "zelda.frisbee",
+          title: "Throw Zelda a frisbee",
+          group: "Zelda",
+          palette: true,
+          run: () => controller.startScene("frisbee"),
+        },
+        {
+          id: "zelda.flowers",
+          title: "Let Zelda smell wildflowers",
+          group: "Zelda",
+          palette: true,
+          run: () => controller.startScene("flowers"),
         },
         {
           id: "zelda.bandana",
@@ -687,6 +831,7 @@ export default Plugin.define({
     });
 
     return () => {
+      stopScene();
       if (overrideTimer) clearTimeout(overrideTimer);
       clearInterval(bandanaTimer);
       stopSlot();

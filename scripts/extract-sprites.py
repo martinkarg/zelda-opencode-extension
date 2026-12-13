@@ -391,6 +391,8 @@ def main() -> None:
         "sit": extract(1, [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0], "sit", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
         "drink": extract(2, list(range(10)), "drink", flip=False, detect_eye=False),
         "alert": extract(3, [0, 1, 1, 2, 3, 3, 2, 1], "alert", flip=False, detect_eye=False),
+        "jump": extract(3, [0, 1, 1, 2], "alert", flip=False, detect_eye=False),
+        "sniff": extract(3, [2, 3, 3, 3, 2, 3, 3], "alert", flip=False, detect_eye=False),
         "sleep": extract(3, [6, 7, 8, 8, 7, 6], "sleep", flip=False, detect_eye=False),
         "belly": extract(4, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5], "belly", flip=False, detect_eye=False),
         "eat": extract(5, list(range(7)), "eat", flip=False, detect_eye=False),
@@ -428,6 +430,8 @@ export type ZeldaAction =
   | "sit"
   | "drink"
   | "alert"
+  | "jump"
+  | "sniff"
   | "sleep"
   | "belly"
   | "eat";
