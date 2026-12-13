@@ -188,16 +188,30 @@ function evalBallScene(tick: number, c: SceneColors): SceneFrame {
   }
 
   props.push({ x: 6, row: 5, ch: "●", fg: c.tennisBall });
-  if (tick % 2 === 0) {
-    props.push({ x: 20, row: 0, ch: "♥", fg: c.pink });
+  if (tick <= 78) {
+    const p = (tick - 55) % 8;
+    if (p < 5) props.push({ x: 20, row: p < 3 ? 1 : 0, ch: "♥", fg: c.pink });
+    if (p >= 3) props.push({ x: 14, row: p < 6 ? 1 : 0, ch: "♡", fg: c.pink });
+    return {
+      action: "belly",
+      xSub: 18,
+      caption: "Dropped it! Good girl Zelda ♥",
+      badge: "● good!",
+      props,
+      done: false,
+    };
+  }
+
+  if (tick % 6 < 3) {
+    props.push({ x: 21, row: 0, ch: "♥", fg: c.pink });
   }
   return {
-    action: "belly",
+    action: "sit",
     xSub: 18,
-    caption: "Dropped it! Ready to throw again ♥",
-    badge: "● good!",
+    caption: "Waiting for another throw! ●",
+    badge: "● again?",
     props,
-    done: tick >= 66,
+    done: tick >= 102,
   };
 }
 
@@ -267,16 +281,30 @@ function evalFrisbeeScene(tick: number, c: SceneColors): SceneFrame {
   props.push({ x: 4, row: 5, ch: "═", fg: c.frisbeeA });
   props.push({ x: 5, row: 5, ch: "═", fg: c.frisbeeB });
   props.push({ x: 6, row: 5, ch: "═", fg: c.frisbeeA });
-  if (tick % 2 === 0) {
+  if (tick <= 76) {
+    const p = (tick - 53) % 8;
+    if (p < 5) props.push({ x: 22, row: p < 3 ? 1 : 0, ch: "♥", fg: c.pink });
+    if (p >= 3) props.push({ x: 15, row: p < 6 ? 1 : 0, ch: "★", fg: c.sparkle });
+    return {
+      action: "belly",
+      xSub: 18,
+      caption: "10/10 Aussie frisbee catch ♥",
+      badge: "★ 10/10",
+      props,
+      done: false,
+    };
+  }
+
+  if (tick % 6 < 3) {
     props.push({ x: 22, row: 0, ch: "♥", fg: c.pink });
   }
   return {
-    action: "belly",
+    action: "sit",
     xSub: 18,
-    caption: "10/10 Aussie frisbee catch ♥",
-    badge: "★ 10/10",
+    caption: "Throw the frisbee again? ═",
+    badge: "═ again?",
     props,
-    done: tick >= 64,
+    done: tick >= 100,
   };
 }
 
@@ -347,8 +375,9 @@ function evalFlowersScene(tick: number, c: SceneColors): SceneFrame {
     };
   }
 
-  if (tick % 4 < 2) {
-    props.push({ x: 30, row: 1, ch: "♥", fg: c.pink });
+  const p = (tick - 54) % 8;
+  if (p < 5) {
+    props.push({ x: 28, row: p < 3 ? 1 : 0, ch: "♥", fg: c.pink });
   }
   return {
     action: "sit",
@@ -356,6 +385,6 @@ function evalFlowersScene(tick: number, c: SceneColors): SceneFrame {
     caption: "Zelda loves the wildflowers ♥",
     badge: "✿ happy",
     props,
-    done: tick >= 66,
+    done: tick >= 92,
   };
 }

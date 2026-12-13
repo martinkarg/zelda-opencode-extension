@@ -386,6 +386,117 @@ def grid_to_rle_rows(grid):
     return rows
 
 
+# Leg colors matching Zelda's real Aussie copper points & fluffy snow-white socks
+NEAR_UPPER = (176, 120, 72)
+NEAR_PAW = (236, 240, 248)
+FAR_UPPER = (106, 78, 58)
+FAR_PAW = (168, 178, 194)
+
+
+def draw_dog_leg(grid, pts, upper_col, paw_col):
+    for i, (x, y) in enumerate(pts):
+        if 0 <= x < SUB_W and 0 <= y < SUB_H:
+            is_paw = i >= len(pts) - 1
+            col = paw_col if is_paw else upper_col
+            grid[y][x] = col
+            if i == 0 and x + 1 < SUB_W:
+                grid[y][x + 1] = upper_col
+            # Give grounded paws a cute sturdy Aussie paw pixel
+            if is_paw and y == SUB_H - 1 and x + 1 < SUB_W and grid[y][x + 1] is None:
+                grid[y][x + 1] = paw_col
+
+
+def make_trot_grid(base_grid, phase: int, flip: bool = False, shift_x: int = 0):
+    """Build a true 4-frame diagonal dog trot (X-stride + joyful bounce + tail perk) from Zelda's upper body."""
+    lift = 1 if phase in (1, 3) else 0
+    g = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
+
+    # Copy Zelda's real blue-merle upper body, head, eye, bandana & tail (y=0..8)
+    for y in range(0, 9):
+        ny = y - lift
+        if 0 <= ny < SUB_H:
+            for x in range(SUB_W):
+                g[ny][x] = base_grid[y][x]
+
+    # Joyful fluffy tail wag/perk on bounce frames
+    if lift == 1:
+        for x in range(2, 5):
+            if g[7][x] is not None and g[6][x] is None:
+                g[6][x] = g[7][x]
+
+    # True diagonal 2-beat dog trot: Front-Near pairs with Rear-Far, Front-Far pairs with Rear-Near!
+    if phase == 0:
+        # Open diagonal stride A: Front-Near forward + Rear-Near back; Front-Far back + Rear-Far forward
+        draw_dog_leg(g, [(10, 9), (11, 10), (13, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(19, 9), (18, 10), (16, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(8, 9), (7, 10), (5, 11)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(20, 9), (22, 10), (24, 11)], NEAR_UPPER, NEAR_PAW)
+    elif phase == 1:
+        # Passing bounce A: Front-Near & Rear-Far support; Front-Far & Rear-Near tucked & swinging forward
+        draw_dog_leg(g, [(9, 8), (9, 9), (9, 10), (9, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(19, 8), (21, 9), (22, 10)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(9, 8), (11, 9), (12, 10)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(20, 8), (20, 9), (20, 10), (20, 11)], NEAR_UPPER, NEAR_PAW)
+    elif phase == 2:
+        # Open diagonal stride B: opposite diagonal pair!
+        draw_dog_leg(g, [(8, 9), (7, 10), (5, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(20, 9), (22, 10), (24, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(10, 9), (11, 10), (13, 11)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(19, 9), (18, 10), (16, 11)], NEAR_UPPER, NEAR_PAW)
+    else:
+        # Passing bounce B: Front-Far & Rear-Near support; Front-Near & Rear-Far tucked & swinging forward
+        draw_dog_leg(g, [(9, 8), (11, 9), (12, 10)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(20, 8), (20, 9), (20, 10), (20, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(9, 8), (9, 9), (9, 10), (9, 11)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(19, 8), (21, 9), (22, 10)], NEAR_UPPER, NEAR_PAW)
+
+    if flip:
+        # Mirror horizontally & swap icy-blue eye to warm chestnut-brown for heterochromia!
+        mirrored = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
+        for y in range(SUB_H):
+            for x in range(SUB_W):
+                val = g[y][SUB_W - 1 - x]
+                if val == ICY_BLUE_EYE:
+                    val = WARM_BROWN_EYE
+                mirrored[y][x] = val
+        g = mirrored
+
+    if shift_x != 0:
+        shifted = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
+        for y in range(SUB_H):
+            for x in range(SUB_W):
+                nx = x + shift_x
+                if 0 <= nx < SUB_W:
+                    shifted[y][nx] = g[y][x]
+        g = shifted
+
+    return g
+
+
+def wag_sit_tail(grid, wag: int):
+    """Subtly swish Zelda's isolated fluffy curled tail (x <= 8, y in 7..10) on sit frames."""
+    if wag == 0:
+        return grid
+    out = [row[:] for row in grid]
+    tail_pixels = []
+    for y in range(7, 11):
+        for x in range(0, 9):
+            if out[y][x] is not None:
+                tail_pixels.append((x, y, out[y][x]))
+                out[y][x] = None
+    for x, y, col in tail_pixels:
+        if wag > 0:
+            # Curl happily up & inward toward her back
+            nx = min(SUB_W - 1, x + 1)
+            ny = max(0, y - (1 if y <= 9 else 0))
+        else:
+            # Swish playfully outward
+            nx = max(0, x - (1 if y <= 9 else 0))
+            ny = y
+        out[ny][nx] = col
+    return out
+
+
 def main() -> None:
     im = Image.open(SRC).convert("RGB")
 
@@ -403,7 +514,12 @@ def main() -> None:
         scale_y = SCALE_Y_8COL if row_idx in (0, 5) else SCALE_Y_10COL
         frames = []
         for spec in col_specs:
-            ci, lift_y = spec if isinstance(spec, tuple) else (spec, 0)
+            if isinstance(spec, tuple):
+                ci = spec[0]
+                lift_y = spec[1]
+                wag = spec[2] if len(spec) > 2 else 0
+            else:
+                ci, lift_y, wag = spec, 0, 0
             x0, x1 = COL_BANDS[row_idx][ci]
             crop = clean_cell(im, x0, y0, x1, y1, anchor_torso=anchor_torso)
             grid = sample_subgrid(
@@ -416,18 +532,46 @@ def main() -> None:
                 lift_y=lift_y,
                 shift_x=shift_x,
             )
+            if wag != 0:
+                grid = wag_sit_tail(grid, wag)
             frames.append(grid_to_rle_rows(grid))
         return frames
 
-    # Torso-anchored bouncy Aussie trot cycle (skips static frames 0-1 and clipped frame 7!)
-    walk_seq = [(2, 0), (3, 0), (4, 1), (5, 0), (6, 1), (5, 0)]
+    # Build true 4-frame diagonal dog trot from Zelda's anchored blue-merle upper body (Row 0, col 2)
+    wx0, wx1 = COL_BANDS[0][2]
+    wy0, wy1 = ROW_BANDS[0]
+    walk_crop = clean_cell(im, wx0, wy0, wx1, wy1, anchor_torso=True)
+    walk_base = sample_subgrid(
+        walk_crop,
+        pose="walk",
+        scale_y=SCALE_Y_8COL,
+        flip=False,
+        eye_rgb=ICY_BLUE_EYE,
+        detect_eye=True,
+    )
+
+    # Sitting with happy tail wags between ear scratches!
+    sit_seq = [
+        (0, 0, 0),
+        (0, 0, 1),
+        (0, 0, 0),
+        (0, 0, -1),
+        (0, 0, 0),
+        (0, 0, 1),
+        (0, 0, 0),
+        1, 2, 3, 4, 5, 6, 7, 8, 9,
+        (0, 0, 0),
+        (0, 0, -1),
+        (0, 0, 0),
+        (0, 0, 1),
+    ]
 
     animations = {
-        "walkRight": extract(0, walk_seq, "walk", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True, anchor_torso=True, shift_x=0),
-        "walkRightHalf": extract(0, walk_seq, "walk", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True, anchor_torso=True, shift_x=1),
-        "walkLeft": extract(0, walk_seq, "walk", flip=True, eye_rgb=WARM_BROWN_EYE, detect_eye=True, anchor_torso=True, shift_x=0),
-        "walkLeftHalf": extract(0, walk_seq, "walk", flip=True, eye_rgb=WARM_BROWN_EYE, detect_eye=True, anchor_torso=True, shift_x=1),
-        "sit": extract(1, [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0], "sit", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
+        "walkRight": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=False, shift_x=0)) for p in range(4)],
+        "walkRightHalf": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=False, shift_x=1)) for p in range(4)],
+        "walkLeft": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=True, shift_x=0)) for p in range(4)],
+        "walkLeftHalf": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=True, shift_x=1)) for p in range(4)],
+        "sit": extract(1, sit_seq, "sit", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
         "drink": extract(2, list(range(10)), "drink", flip=False, detect_eye=False),
         "alert": extract(3, [0, 1, 1, 2, 3, 3, 2, 1], "alert", flip=False, detect_eye=False),
         "jump": extract(3, [0, (1, 1), (1, 1), 2], "alert", flip=False, detect_eye=False),

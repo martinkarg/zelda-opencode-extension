@@ -7,7 +7,7 @@ import { RGBA, TextAttributes } from "@opentui/core";
 import { ANIMATIONS, BANDANA_MAIN_IDX, BANDANA_SHADE_IDX, CANVAS_ROWS, CANVAS_WIDTH, PALETTE } from "./sprites-data";
 import type { EncodedFrame, ZeldaAction } from "./sprites-data";
 import { SCENE_TICK_MS, composeRow, evaluateScene } from "./scenes";
-import type { SceneColors, SceneFrame, ZeldaSceneKind } from "./scenes";
+import type { PropCell, SceneColors, SceneFrame, ZeldaSceneKind } from "./scenes";
 
 const SIDEBAR_WIDTH = 37;
 const MAX_WALK_SUB_X = Math.max(0, (SIDEBAR_WIDTH - CANVAS_WIDTH) * 2);
@@ -199,6 +199,10 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   const [lastActiveAt, setLastActiveAt] = createSignal(Date.now());
   const [now, setNow] = createSignal(Date.now());
   const [permTick, setPermTick] = createSignal(0);
+  const [ambientStep, setAmbientStep] = createSignal(0);
+  const [heartBurst, setHeartBurst] = createSignal<{ step: number; xOff: number; char: string } | undefined>(
+    undefined,
+  );
 
   const touchActivity = () => setLastActiveAt(Date.now());
 
@@ -249,12 +253,32 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
 
   const sleepCheck = setInterval(() => setNow(Date.now()), 10_000);
 
+  // Ambient floating hearts (randomly every ~10-20s when awake) and sleepy zzz drifts
+  const ambientTimer = setInterval(() => {
+    setAmbientStep((s) => s + 1);
+    setHeartBurst((prev) => {
+      if (prev) {
+        return prev.step >= 4 ? undefined : { ...prev, step: prev.step + 1 };
+      }
+      // ~4% chance per 380ms tick (~once every 10s on average) to pop up a cute random heart!
+      if (Math.random() < 0.04) {
+        return {
+          step: 0,
+          xOff: 6 + Math.floor(Math.random() * 8),
+          char: Math.random() < 0.7 ? "♥" : "♡",
+        };
+      }
+      return undefined;
+    });
+  }, 380);
+
   onCleanup(() => {
     offPermAsked();
     offIdle();
     offStep();
     clearInterval(roamTimer);
     clearInterval(sleepCheck);
+    clearInterval(ambientTimer);
   });
 
   const sceneFrame = createMemo<SceneFrame | undefined>(() => {
@@ -397,10 +421,46 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
 
   const rowIndices = Array.from({ length: CANVAS_ROWS }, (_, i) => i);
 
+  const ambientProps = createMemo<PropCell[]>(() => {
+    const sf = sceneFrame();
+    if (sf) return sf.props;
+    const act = action();
+    const ox = zeldaOffsetX();
+    const out: PropCell[] = [];
+
+    if (act === "sleep") {
+      // Gentle rising dreamy z / Z bubbles above Zelda's snoozing head
+      const phase = ambientStep() % 8;
+      if (phase < 6) {
+        const row = phase < 2 ? 2 : phase < 4 ? 1 : 0;
+        const ch = phase < 3 ? "z" : "Z";
+        out.push({ x: ox + 13 + Math.floor(phase / 2), row, ch, fg: SCENE_COLORS.sky });
+      }
+      return out;
+    }
+
+    if (act === "belly") {
+      // Happy floating hearts during belly rubs!
+      const p = ambientStep() % 6;
+      out.push({ x: ox + 11, row: p < 3 ? 1 : 0, ch: "♥", fg: SCENE_COLORS.pink });
+      if (p >= 2) {
+        out.push({ x: ox + 5, row: p < 4 ? 1 : 0, ch: "♡", fg: SCENE_COLORS.pink });
+      }
+      return out;
+    }
+
+    const burst = heartBurst();
+    if (burst && !hasPermission()) {
+      const row = burst.step < 2 ? 1 : 0;
+      out.push({ x: ox + burst.xOff, row, ch: burst.char, fg: SCENE_COLORS.pink });
+    }
+    return out;
+  });
+
   const composedRows = createMemo(() => {
     const frame = currentFrame();
     const ox = zeldaOffsetX();
-    const props = sceneFrame()?.props ?? [];
+    const props = ambientProps();
     return rowIndices.map((rowIdx) => composeRow(rowIdx, frame[rowIdx], ox, props, SIDEBAR_WIDTH, resolveColor));
   });
 
