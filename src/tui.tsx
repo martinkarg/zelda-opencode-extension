@@ -90,17 +90,15 @@ function isBandanaColorName(value: string): value is BandanaColorName {
 }
 
 const FRAME_MS: Record<ZeldaAction, number> = {
-  walkRight: 105,
-  walkRightHalf: 105,
-  walkLeft: 105,
-  walkLeftHalf: 105,
+  walkRight: 180,
+  walkLeft: 180,
   sit: 280,
   drink: 170,
   alert: 170,
   jump: 140,
   sniff: 210,
   sleep: 950,
-  belly: 150,
+  belly: 160,
   eat: 170,
 };
 
@@ -308,25 +306,25 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
     const timer = setInterval(
       () => {
         setFrameIndex((f) => (f + 1) % frames.length);
-        // Advance 1 sub-pixel (0.5 col) in lockstep with every stride frame for silky-smooth walking!
+        // Move cleanly 1 whole column (2 sub-pixels) per stride beat so body quadrant glyphs never shimmer!
         if (!inScene && (current === "walkRight" || current === "walkLeft") && MAX_WALK_SUB_X > 0) {
           setWalkSubX((x) => {
             if (current === "walkRight") {
               if (x >= MAX_WALK_SUB_X) {
                 setWalkDir("walkLeft");
-                return MAX_WALK_SUB_X - 1;
+                return Math.max(0, MAX_WALK_SUB_X - 2);
               }
-              return x + 1;
+              return Math.min(MAX_WALK_SUB_X, x + 2);
             }
             if (x <= 0) {
               setWalkDir("walkRight");
-              return 1;
+              return Math.min(MAX_WALK_SUB_X, 2);
             }
-            return x - 1;
+            return Math.max(0, x - 2);
           });
         }
       },
-      inScene && (current === "walkRight" || current === "walkLeft") ? 80 : FRAME_MS[current],
+      inScene && (current === "walkRight" || current === "walkLeft") ? 130 : FRAME_MS[current],
     );
     onCleanup(() => clearInterval(timer));
   });
@@ -341,15 +339,7 @@ function ZeldaWidget(props: ZeldaWidgetProps): JSX.Element {
   const zeldaOffsetX = createMemo(() => Math.floor(zeldaSubX() / 2));
 
   const currentFrame = createMemo<EncodedFrame>(() => {
-    const base = action();
-    const half = (zeldaSubX() & 1) === 1;
-    const key: ZeldaAction =
-      base === "walkRight" && half
-        ? "walkRightHalf"
-        : base === "walkLeft" && half
-          ? "walkLeftHalf"
-          : base;
-    const frames = ANIMATIONS[key];
+    const frames = ANIMATIONS[action()];
     return frames[frameIndex() % frames.length] ?? frames[0]!;
   });
 

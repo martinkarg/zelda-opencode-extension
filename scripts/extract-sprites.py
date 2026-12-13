@@ -406,52 +406,48 @@ def draw_dog_leg(grid, pts, upper_col, paw_col):
                 grid[y][x + 1] = paw_col
 
 
-def make_trot_grid(base_grid, phase: int, flip: bool = False, shift_x: int = 0):
-    """Build a true 4-frame diagonal dog trot (X-stride + joyful bounce + tail perk) from Zelda's upper body."""
-    lift = 1 if phase in (1, 3) else 0
+def make_trot_grid(base_grid, phase: int, flip: bool = False):
+    """Build a calm, flicker-free 4-frame diagonal dog walk (steady upper body, alternating 4 legs + tail wag)."""
     g = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
 
-    # Copy Zelda's real blue-merle upper body, head, eye, bandana & tail (y=0..8)
+    # Keep Zelda's upper body, head, eye & bandana completely steady (no vertical cell-strobing!)
     for y in range(0, 9):
-        ny = y - lift
-        if 0 <= ny < SUB_H:
-            for x in range(SUB_W):
-                g[ny][x] = base_grid[y][x]
+        for x in range(SUB_W):
+            g[y][x] = base_grid[y][x]
 
-    # Joyful fluffy tail wag/perk on bounce frames
-    if lift == 1:
+    # Gentle fluffy tail swish on passing frames (only touches tail tip at x=2..4)
+    if phase in (1, 3):
         for x in range(2, 5):
             if g[7][x] is not None and g[6][x] is None:
                 g[6][x] = g[7][x]
 
-    # True diagonal 2-beat dog trot: Front-Near pairs with Rear-Far, Front-Far pairs with Rear-Near!
+    # True diagonal 2-beat dog walk at y=9..11: Front-Near pairs with Rear-Far, Front-Far pairs with Rear-Near
     if phase == 0:
-        # Open diagonal stride A: Front-Near forward + Rear-Near back; Front-Far back + Rear-Far forward
+        # Extended stride A
         draw_dog_leg(g, [(10, 9), (11, 10), (13, 11)], FAR_UPPER, FAR_PAW)
         draw_dog_leg(g, [(19, 9), (18, 10), (16, 11)], FAR_UPPER, FAR_PAW)
         draw_dog_leg(g, [(8, 9), (7, 10), (5, 11)], NEAR_UPPER, NEAR_PAW)
         draw_dog_leg(g, [(20, 9), (22, 10), (24, 11)], NEAR_UPPER, NEAR_PAW)
     elif phase == 1:
-        # Passing bounce A: Front-Near & Rear-Far support; Front-Far & Rear-Near tucked & swinging forward
-        draw_dog_leg(g, [(9, 8), (9, 9), (9, 10), (9, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(19, 8), (21, 9), (22, 10)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(9, 8), (11, 9), (12, 10)], NEAR_UPPER, NEAR_PAW)
-        draw_dog_leg(g, [(20, 8), (20, 9), (20, 10), (20, 11)], NEAR_UPPER, NEAR_PAW)
+        # Passing step A (grounded pair straight down, swinging pair tucked slightly off ground)
+        draw_dog_leg(g, [(9, 9), (9, 10), (9, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(20, 9), (21, 10)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(10, 9), (11, 10)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(20, 9), (20, 10), (20, 11)], NEAR_UPPER, NEAR_PAW)
     elif phase == 2:
-        # Open diagonal stride B: opposite diagonal pair!
+        # Extended stride B (opposite diagonal pair)
         draw_dog_leg(g, [(8, 9), (7, 10), (5, 11)], FAR_UPPER, FAR_PAW)
         draw_dog_leg(g, [(20, 9), (22, 10), (24, 11)], FAR_UPPER, FAR_PAW)
         draw_dog_leg(g, [(10, 9), (11, 10), (13, 11)], NEAR_UPPER, NEAR_PAW)
         draw_dog_leg(g, [(19, 9), (18, 10), (16, 11)], NEAR_UPPER, NEAR_PAW)
     else:
-        # Passing bounce B: Front-Far & Rear-Near support; Front-Near & Rear-Far tucked & swinging forward
-        draw_dog_leg(g, [(9, 8), (11, 9), (12, 10)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(20, 8), (20, 9), (20, 10), (20, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(9, 8), (9, 9), (9, 10), (9, 11)], NEAR_UPPER, NEAR_PAW)
-        draw_dog_leg(g, [(19, 8), (21, 9), (22, 10)], NEAR_UPPER, NEAR_PAW)
+        # Passing step B
+        draw_dog_leg(g, [(10, 9), (11, 10)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(20, 9), (20, 10), (20, 11)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(9, 9), (9, 10), (9, 11)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(20, 9), (21, 10)], NEAR_UPPER, NEAR_PAW)
 
     if flip:
-        # Mirror horizontally & swap icy-blue eye to warm chestnut-brown for heterochromia!
         mirrored = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
         for y in range(SUB_H):
             for x in range(SUB_W):
@@ -460,15 +456,6 @@ def make_trot_grid(base_grid, phase: int, flip: bool = False, shift_x: int = 0):
                     val = WARM_BROWN_EYE
                 mirrored[y][x] = val
         g = mirrored
-
-    if shift_x != 0:
-        shifted = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
-        for y in range(SUB_H):
-            for x in range(SUB_W):
-                nx = x + shift_x
-                if 0 <= nx < SUB_W:
-                    shifted[y][nx] = g[y][x]
-        g = shifted
 
     return g
 
@@ -567,10 +554,8 @@ def main() -> None:
     ]
 
     animations = {
-        "walkRight": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=False, shift_x=0)) for p in range(4)],
-        "walkRightHalf": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=False, shift_x=1)) for p in range(4)],
-        "walkLeft": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=True, shift_x=0)) for p in range(4)],
-        "walkLeftHalf": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=True, shift_x=1)) for p in range(4)],
+        "walkRight": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=False)) for p in range(4)],
+        "walkLeft": [grid_to_rle_rows(make_trot_grid(walk_base, p, flip=True)) for p in range(4)],
         "sit": extract(1, sit_seq, "sit", flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True),
         "drink": extract(2, list(range(10)), "drink", flip=False, detect_eye=False),
         "alert": extract(3, [0, 1, 1, 2, 3, 3, 2, 1], "alert", flip=False, detect_eye=False),
@@ -608,9 +593,7 @@ export const BANDANA_SHADE_IDX = 1;
 
 export type ZeldaAction =
   | "walkRight"
-  | "walkRightHalf"
   | "walkLeft"
-  | "walkLeftHalf"
   | "sit"
   | "drink"
   | "alert"
