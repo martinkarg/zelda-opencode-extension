@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Slice and chroma-key assets/zelda-sprite.webp into compact 18x6 (36x12 sub-px) 2x2 quadrant blocks."""
+"""Slice and chroma-key assets/zelda-sprite.webp into 18x6 (36x18 sub-px) 2x3 Unicode sextant blocks."""
 
 import json
 from pathlib import Path
@@ -19,13 +19,13 @@ COL_BANDS = [
     [(2, 173), (177, 347), (350, 520), (523, 694), (697, 867), (871, 1041), (1045, 1215), (1218, 1380)],
 ]
 
-# Compact 18 cols x 6 terminal rows (36x12 sub-pixels via 2x2 Unicode quadrant blocks).
-# Normalized so 8-col rows (walk, eat) match the exact scale of 10-col rows (sit, sniff, drink, sleep, belly).
+# Compact 18 cols x 6 terminal rows using 2x3 Unicode Sextants -> 36x18 sub-pixels!
+# Terminal cells are ~1:2 aspect -> each sextant sub-pixel is (0.5 W) x (0.667 W), ratio x:y = 4:3.
 CELL_COLS = 18
 CELL_ROWS = 6
-SUB_W = CELL_COLS * 2
-SUB_H = CELL_ROWS * 2
-SCALE_Y_10COL = 11.4 / 108.0
+SUB_W = CELL_COLS * 2  # 36
+SUB_H = CELL_ROWS * 3  # 18
+SCALE_Y_10COL = 17.2 / 108.0
 SCALE_Y_8COL = SCALE_Y_10COL * 0.86
 
 ICY_BLUE_EYE = (104, 232, 255)
@@ -34,12 +34,32 @@ WARM_BROWN_EYE = (216, 132, 48)
 BANDANA_MAIN = "BANDANA_MAIN"
 BANDANA_SHADE = "BANDANA_SHADE"
 
-QUAD_CHARS = [
-    " ", "▘", "▝", "▀",
-    "▖", "▌", "▞", "▛",
-    "▗", "▚", "▐", "▜",
-    "▄", "▙", "▟", "█",
-]
+# Leg colors matching Zelda's real Aussie copper points & fluffy snow-white socks
+NEAR_UPPER = (176, 120, 72)
+NEAR_PAW = (236, 240, 248)
+FAR_UPPER = (106, 78, 58)
+FAR_PAW = (168, 178, 194)
+
+
+def sextant_char(mask: int) -> str:
+    """Map 6-bit mask (0=TL, 1=TR, 2=ML, 3=MR, 4=BL, 5=BR) to Unicode 13 Block Sextant glyph."""
+    if mask == 0:
+        return " "
+    if mask == 63:
+        return "█"
+    if mask == 21:  # 0b010101 = left half
+        return "▌"
+    if mask == 42:  # 0b101010 = right half
+        return "▐"
+    offset = mask - 1
+    if mask > 21:
+        offset -= 1
+    if mask > 42:
+        offset -= 1
+    return chr(0x1FB00 + offset)
+
+
+SEXTANT_CHARS = [sextant_char(m) for m in range(64)]
 
 
 def is_green_bg(r: int, g: int, b: int) -> bool:
@@ -68,7 +88,6 @@ def clean_cell(im: Image.Image, x0: int, y0: int, x1: int, y1: int, anchor_torso
     if not bb:
         return crop
     if anchor_torso:
-        # Lock torso centroid + ground plane onto a fixed canvas so head & body never jitter mid-stride!
         xs = [
             x
             for y in range(bb[1], bb[1] + int((bb[3] - bb[1]) * 0.55))
@@ -202,24 +221,30 @@ def find_neck_bandana_cells(grid, pose: str, flip: bool = False):
 
     out = []
     if style == "upright":
+        # Collar strap across neck_y + crisp 2-row V-triangle draped on front of chest!
         lo, hi = min(back_x, front_x), max(back_x, front_x)
         for x in range(lo, hi + 1):
             if grid[neck_y][x] is not None:
                 is_back = x == lo if not flip else x == hi
                 out.append((x, neck_y, BANDANA_SHADE if is_back else BANDANA_MAIN))
         if neck_y + 1 < SUB_H:
-            for k in (0, 1):
+            for k in (0, 1, 2):
                 tx = front_x - k * dir_sign
                 if 0 <= tx < SUB_W and grid[neck_y + 1][tx] is not None:
-                    out.append((tx, neck_y + 1, BANDANA_MAIN if k == 0 else BANDANA_SHADE))
+                    out.append((tx, neck_y + 1, BANDANA_MAIN if k < 2 else BANDANA_SHADE))
+        if neck_y + 2 < SUB_H:
+            for k in (0, 1):
+                tx = front_x - k * dir_sign
+                if 0 <= tx < SUB_W and grid[neck_y + 2][tx] is not None:
+                    out.append((tx, neck_y + 2, BANDANA_SHADE))
     else:
-        for idx_y, y in enumerate(sorted_ys[:2]):
+        for idx_y, y in enumerate(sorted_ys[:3]):
             rxs = by_row[y]
             cx = rxs[-1] if not flip else rxs[0]
             for k in (0, 1):
                 tx = cx - k * dir_sign
                 if 0 <= tx < SUB_W and grid[y][tx] is not None:
-                    out.append((tx, y, BANDANA_MAIN if (idx_y == 0 and k == 0) else BANDANA_SHADE))
+                    out.append((tx, y, BANDANA_MAIN if (idx_y == 1 and k == 0) else BANDANA_SHADE))
     return out
 
 
@@ -231,7 +256,6 @@ def sample_subgrid(
     eye_rgb=None,
     detect_eye: bool = True,
     lift_y: int = 0,
-    shift_x: int = 0,
 ):
     eye_pt = find_eye_point(crop, enabled=detect_eye) if eye_rgb else None
     if flip:
@@ -240,14 +264,14 @@ def sample_subgrid(
         crop = crop.transpose(Image.FLIP_LEFT_RIGHT)
 
     sw, sh = crop.size
-    scale_x = scale_y * 2.0
-    tw = max(1, min(SUB_W - 1, round(sw * scale_x)))
+    scale_x = scale_y * (4.0 / 3.0)
+    tw = max(1, min(SUB_W, round(sw * scale_x)))
     th = max(1, min(SUB_H, round(sh * scale_y)))
 
     spx = crop.load()
     grid = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
 
-    ox = max(0, min(SUB_W - tw, (((SUB_W - tw) // 2) & ~1) + shift_x))
+    ox = ((SUB_W - tw) // 2) & ~1
     oy = max(0, SUB_H - th - lift_y)
 
     eye_cell = None
@@ -304,8 +328,92 @@ def sample_subgrid(
     return grid
 
 
-def solve_quadrant_cell(tl, tr, bl, br):
-    pts = [tl, tr, bl, br]
+def draw_dog_leg(grid, pts, upper_col, paw_col):
+    for i, (x, y) in enumerate(pts):
+        if 0 <= x < SUB_W and 0 <= y < SUB_H:
+            is_paw = i >= len(pts) - 1
+            col = paw_col if is_paw else upper_col
+            grid[y][x] = col
+            if i == 0 and x + 1 < SUB_W:
+                grid[y][x + 1] = upper_col
+            if is_paw and y == SUB_H - 1 and x + 1 < SUB_W and grid[y][x + 1] is None:
+                grid[y][x + 1] = paw_col
+
+
+def make_trot_grid(base_grid, phase: int, flip: bool = False):
+    """Build a calm, flicker-free 4-frame diagonal dog walk on the 36x18 sextant grid."""
+    g = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
+
+    # Keep upper body, head, eye & bandana rock-steady (y=0..13)
+    for y in range(0, 14):
+        for x in range(SUB_W):
+            g[y][x] = base_grid[y][x]
+
+    # Gentle fluffy tail tip perk on passing frames (x=2..4, y=10..12)
+    if phase in (1, 3):
+        for x in range(2, 5):
+            if g[11][x] is not None and g[10][x] is None:
+                g[10][x] = g[11][x]
+
+    # True 4-legged diagonal dog walk across y=14..17 (4 sub-pixels tall!)
+    if phase == 0:
+        draw_dog_leg(g, [(10, 14), (11, 15), (12, 16), (13, 17)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(20, 14), (19, 15), (18, 16), (17, 17)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(8, 14), (7, 15), (6, 16), (5, 17)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(21, 14), (22, 15), (23, 16), (25, 17)], NEAR_UPPER, NEAR_PAW)
+    elif phase == 1:
+        draw_dog_leg(g, [(9, 14), (9, 15), (9, 16), (9, 17)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(21, 14), (22, 15), (23, 16)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(10, 14), (11, 15), (12, 16)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(21, 14), (21, 15), (21, 16), (21, 17)], NEAR_UPPER, NEAR_PAW)
+    elif phase == 2:
+        draw_dog_leg(g, [(8, 14), (7, 15), (6, 16), (5, 17)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(21, 14), (22, 15), (23, 16), (25, 17)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(10, 14), (11, 15), (12, 16), (13, 17)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(20, 14), (19, 15), (18, 16), (17, 17)], NEAR_UPPER, NEAR_PAW)
+    else:
+        draw_dog_leg(g, [(10, 14), (11, 15), (12, 16)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(21, 14), (21, 15), (21, 16), (21, 17)], FAR_UPPER, FAR_PAW)
+        draw_dog_leg(g, [(9, 14), (9, 15), (9, 16), (9, 17)], NEAR_UPPER, NEAR_PAW)
+        draw_dog_leg(g, [(21, 14), (22, 15), (23, 16)], NEAR_UPPER, NEAR_PAW)
+
+    if flip:
+        mirrored = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
+        for y in range(SUB_H):
+            for x in range(SUB_W):
+                val = g[y][SUB_W - 1 - x]
+                if val == ICY_BLUE_EYE:
+                    val = WARM_BROWN_EYE
+                mirrored[y][x] = val
+        g = mirrored
+
+    return g
+
+
+def wag_sit_tail(grid, wag: int):
+    """Swish Zelda's isolated fluffy curled tail (x <= 8, y in 11..15) on sit frames."""
+    if wag == 0:
+        return grid
+    out = [row[:] for row in grid]
+    tail_pixels = []
+    for y in range(11, 16):
+        for x in range(0, 9):
+            if out[y][x] is not None:
+                tail_pixels.append((x, y, out[y][x]))
+                out[y][x] = None
+    for x, y, col in tail_pixels:
+        if wag > 0:
+            nx = min(SUB_W - 1, x + 1)
+            ny = max(0, y - (1 if y <= 14 else 0))
+        else:
+            nx = max(0, x - (1 if y <= 14 else 0))
+            ny = y
+        out[ny][nx] = col
+    return out
+
+
+def solve_sextant_cell(pts):
+    """Optimal 2x3 Unicode sextant glyph + (fg, bg) preserving dynamic bandana tokens."""
     opaque_idx = [i for i, p in enumerate(pts) if p is not None]
     if not opaque_idx:
         return " ", None, None
@@ -323,33 +431,33 @@ def solve_quadrant_cell(tl, tr, bl, br):
     if bandana_idx:
         main_idx = [i for i in bandana_idx if pts[i] == BANDANA_MAIN]
         shade_idx = [i for i in bandana_idx if pts[i] == BANDANA_SHADE]
-        if len(bandana_idx) == 4:
+        if len(bandana_idx) == 6:
             if main_idx and shade_idx:
                 mask = sum(1 << i for i in main_idx)
-                return QUAD_CHARS[mask], BANDANA_MAIN, BANDANA_SHADE
+                return SEXTANT_CHARS[mask], BANDANA_MAIN, BANDANA_SHADE
             tok = BANDANA_MAIN if main_idx else BANDANA_SHADE
             return "█", tok, None
         bandana_tok = BANDANA_MAIN if len(main_idx) >= len(shade_idx) else BANDANA_SHADE
         mask = sum(1 << i for i in bandana_idx)
-        bg = quantize_hex(avg_col(fur_idx)) if len(opaque_idx) == 4 and fur_idx else None
-        return QUAD_CHARS[mask], bandana_tok, bg
+        bg = quantize_hex(avg_col(fur_idx)) if len(opaque_idx) == 6 and fur_idx else None
+        return SEXTANT_CHARS[mask], bandana_tok, bg
 
-    if len(opaque_idx) < 4:
+    if len(opaque_idx) < 6:
         mask = sum(1 << i for i in opaque_idx)
-        return QUAD_CHARS[mask], quantize_hex(avg_col(opaque_idx)), None
+        return SEXTANT_CHARS[mask], quantize_hex(avg_col(opaque_idx)), None
 
     def err(idxs, c):
         return sum((pts[i][0] - c[0]) ** 2 + (pts[i][1] - c[1]) ** 2 + (pts[i][2] - c[2]) ** 2 for i in idxs)
 
-    all_c = avg_col([0, 1, 2, 3])
-    if err([0, 1, 2, 3], all_c) <= 600:
+    all_c = avg_col(range(6))
+    if err(range(6), all_c) <= 750:
         return "█", quantize_hex(all_c), None
 
     best_err = 10**18
-    best = (15, all_c, None)
-    for mask in range(1, 8):
-        fg_i = [i for i in range(4) if (mask >> i) & 1]
-        bg_i = [i for i in range(4) if not ((mask >> i) & 1)]
+    best = (63, all_c, None)
+    for mask in range(1, 32):
+        fg_i = [i for i in range(6) if (mask >> i) & 1]
+        bg_i = [i for i in range(6) if not ((mask >> i) & 1)]
         fc = avg_col(fg_i)
         bc = avg_col(bg_i)
         e = err(fg_i, fc) + err(bg_i, bc)
@@ -362,7 +470,7 @@ def solve_quadrant_cell(tl, tr, bl, br):
     bg_hex = quantize_hex(bc)
     if fg_hex == bg_hex:
         return "█", fg_hex, None
-    return QUAD_CHARS[mask], fg_hex, bg_hex
+    return SEXTANT_CHARS[mask], fg_hex, bg_hex
 
 
 def grid_to_rle_rows(grid):
@@ -370,12 +478,15 @@ def grid_to_rle_rows(grid):
     for cy in range(CELL_ROWS):
         segs = []
         for cx in range(CELL_COLS):
-            ch, fg, bg = solve_quadrant_cell(
-                grid[cy * 2][cx * 2],
-                grid[cy * 2][cx * 2 + 1],
-                grid[cy * 2 + 1][cx * 2],
-                grid[cy * 2 + 1][cx * 2 + 1],
-            )
+            pts = [
+                grid[cy * 3][cx * 2],
+                grid[cy * 3][cx * 2 + 1],
+                grid[cy * 3 + 1][cx * 2],
+                grid[cy * 3 + 1][cx * 2 + 1],
+                grid[cy * 3 + 2][cx * 2],
+                grid[cy * 3 + 2][cx * 2 + 1],
+            ]
+            ch, fg, bg = solve_sextant_cell(pts)
             if segs and segs[-1][1] == fg and segs[-1][2] == bg:
                 segs[-1][0] += ch
             else:
@@ -386,117 +497,10 @@ def grid_to_rle_rows(grid):
     return rows
 
 
-# Leg colors matching Zelda's real Aussie copper points & fluffy snow-white socks
-NEAR_UPPER = (176, 120, 72)
-NEAR_PAW = (236, 240, 248)
-FAR_UPPER = (106, 78, 58)
-FAR_PAW = (168, 178, 194)
-
-
-def draw_dog_leg(grid, pts, upper_col, paw_col):
-    for i, (x, y) in enumerate(pts):
-        if 0 <= x < SUB_W and 0 <= y < SUB_H:
-            is_paw = i >= len(pts) - 1
-            col = paw_col if is_paw else upper_col
-            grid[y][x] = col
-            if i == 0 and x + 1 < SUB_W:
-                grid[y][x + 1] = upper_col
-            # Give grounded paws a cute sturdy Aussie paw pixel
-            if is_paw and y == SUB_H - 1 and x + 1 < SUB_W and grid[y][x + 1] is None:
-                grid[y][x + 1] = paw_col
-
-
-def make_trot_grid(base_grid, phase: int, flip: bool = False):
-    """Build a calm, flicker-free 4-frame diagonal dog walk (steady upper body, alternating 4 legs + tail wag)."""
-    g = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
-
-    # Keep Zelda's upper body, head, eye & bandana completely steady (no vertical cell-strobing!)
-    for y in range(0, 9):
-        for x in range(SUB_W):
-            g[y][x] = base_grid[y][x]
-
-    # Gentle fluffy tail swish on passing frames (only touches tail tip at x=2..4)
-    if phase in (1, 3):
-        for x in range(2, 5):
-            if g[7][x] is not None and g[6][x] is None:
-                g[6][x] = g[7][x]
-
-    # True diagonal 2-beat dog walk at y=9..11: Front-Near pairs with Rear-Far, Front-Far pairs with Rear-Near
-    if phase == 0:
-        # Extended stride A
-        draw_dog_leg(g, [(10, 9), (11, 10), (13, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(19, 9), (18, 10), (16, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(8, 9), (7, 10), (5, 11)], NEAR_UPPER, NEAR_PAW)
-        draw_dog_leg(g, [(20, 9), (22, 10), (24, 11)], NEAR_UPPER, NEAR_PAW)
-    elif phase == 1:
-        # Passing step A (grounded pair straight down, swinging pair tucked slightly off ground)
-        draw_dog_leg(g, [(9, 9), (9, 10), (9, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(20, 9), (21, 10)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(10, 9), (11, 10)], NEAR_UPPER, NEAR_PAW)
-        draw_dog_leg(g, [(20, 9), (20, 10), (20, 11)], NEAR_UPPER, NEAR_PAW)
-    elif phase == 2:
-        # Extended stride B (opposite diagonal pair)
-        draw_dog_leg(g, [(8, 9), (7, 10), (5, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(20, 9), (22, 10), (24, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(10, 9), (11, 10), (13, 11)], NEAR_UPPER, NEAR_PAW)
-        draw_dog_leg(g, [(19, 9), (18, 10), (16, 11)], NEAR_UPPER, NEAR_PAW)
-    else:
-        # Passing step B
-        draw_dog_leg(g, [(10, 9), (11, 10)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(20, 9), (20, 10), (20, 11)], FAR_UPPER, FAR_PAW)
-        draw_dog_leg(g, [(9, 9), (9, 10), (9, 11)], NEAR_UPPER, NEAR_PAW)
-        draw_dog_leg(g, [(20, 9), (21, 10)], NEAR_UPPER, NEAR_PAW)
-
-    if flip:
-        mirrored = [[None for _ in range(SUB_W)] for _ in range(SUB_H)]
-        for y in range(SUB_H):
-            for x in range(SUB_W):
-                val = g[y][SUB_W - 1 - x]
-                if val == ICY_BLUE_EYE:
-                    val = WARM_BROWN_EYE
-                mirrored[y][x] = val
-        g = mirrored
-
-    return g
-
-
-def wag_sit_tail(grid, wag: int):
-    """Subtly swish Zelda's isolated fluffy curled tail (x <= 8, y in 7..10) on sit frames."""
-    if wag == 0:
-        return grid
-    out = [row[:] for row in grid]
-    tail_pixels = []
-    for y in range(7, 11):
-        for x in range(0, 9):
-            if out[y][x] is not None:
-                tail_pixels.append((x, y, out[y][x]))
-                out[y][x] = None
-    for x, y, col in tail_pixels:
-        if wag > 0:
-            # Curl happily up & inward toward her back
-            nx = min(SUB_W - 1, x + 1)
-            ny = max(0, y - (1 if y <= 9 else 0))
-        else:
-            # Swish playfully outward
-            nx = max(0, x - (1 if y <= 9 else 0))
-            ny = y
-        out[ny][nx] = col
-    return out
-
-
 def main() -> None:
     im = Image.open(SRC).convert("RGB")
 
-    def extract(
-        row_idx,
-        col_specs,
-        pose,
-        flip=False,
-        eye_rgb=ICY_BLUE_EYE,
-        detect_eye=True,
-        anchor_torso=False,
-        shift_x=0,
-    ):
+    def extract(row_idx, col_specs, pose, flip=False, eye_rgb=ICY_BLUE_EYE, detect_eye=True, anchor_torso=False):
         y0, y1 = ROW_BANDS[row_idx]
         scale_y = SCALE_Y_8COL if row_idx in (0, 5) else SCALE_Y_10COL
         frames = []
@@ -517,14 +521,12 @@ def main() -> None:
                 eye_rgb=eye_rgb,
                 detect_eye=detect_eye,
                 lift_y=lift_y,
-                shift_x=shift_x,
             )
             if wag != 0:
                 grid = wag_sit_tail(grid, wag)
             frames.append(grid_to_rle_rows(grid))
         return frames
 
-    # Build true 4-frame diagonal dog trot from Zelda's anchored blue-merle upper body (Row 0, col 2)
     wx0, wx1 = COL_BANDS[0][2]
     wy0, wy1 = ROW_BANDS[0]
     walk_crop = clean_cell(im, wx0, wy0, wx1, wy1, anchor_torso=True)
@@ -537,7 +539,6 @@ def main() -> None:
         detect_eye=True,
     )
 
-    # Sitting with happy tail wags between ear scratches!
     sit_seq = [
         (0, 0, 0),
         (0, 0, 1),
@@ -583,7 +584,7 @@ def main() -> None:
     }
 
     ts = f"""// Auto-generated from assets/zelda-sprite.webp — Blue Merle Australian Shepherd animations
-// Canvas: {CELL_COLS} cols x {CELL_ROWS} terminal rows ({SUB_W}x{SUB_H} sub-pixels via 2x2 Unicode quadrant blocks)
+// Canvas: {CELL_COLS} cols x {CELL_ROWS} terminal rows ({SUB_W}x{SUB_H} sub-pixels via 2x3 Unicode sextant blocks)
 // Palette indices 0 (BANDANA_MAIN_IDX) and 1 (BANDANA_SHADE_IDX) are dynamically recolored at runtime.
 
 export const CANVAS_WIDTH = {CELL_COLS};

@@ -2,7 +2,7 @@
 
 An animated pixel-art companion for the [OpenCode](https://opencode.ai) V2 TUI sidebar: **Zelda**, a blue merle Australian Shepherd with heterochromia (one icy blue eye, one warm amber-brown eye) and heart-shaped merle spots.
 
-Rendered directly in your terminal using truecolor Unicode half-blocks (`▀`/`▄`/`█`) with zero external runtime dependencies.
+Rendered directly in your terminal using truecolor **2×3 Unicode sextant blocks** (`🬀`–`🬻`, 36×18 sub-pixels inside an 18×6 sidebar box) with zero external runtime dependencies — plus a native full-resolution **`./gui-experimental` panel for OpenCode Desktop**!
 
 ## Install
 
